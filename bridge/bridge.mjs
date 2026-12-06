@@ -18,9 +18,10 @@ const LOG_FILE = path.join(HERE, 'bridge.log');
 const config = {
   kurocatUrl: 'http://127.0.0.1:27420/agent/event',
   pollMs: 1500,
-  snapshotMs: 5000,
+  snapshotMs: 2000,
   maxAgeMs: 60000,
   maxBubbles: 4,
+  autoType: false,
   ...readJson(path.join(HERE, 'bridge.config.json'), {}),
 };
 
@@ -392,9 +393,9 @@ function petPayload(st, status, text, session = `t3:${st.id.slice(0, 8)}`) {
     source: st.provider || 'T3',
     session,
     text,
-    autoType: status === 'working',
+    autoType: Boolean(config.autoType) && status === 'working',
     sound: status === 'waiting' || status === 'done' || status === 'error',
-    ttlMs: status === 'waiting' ? 600_000 : status === 'done' ? 60_000 : status === 'error' ? 120_000 : 120_000,
+    ttlMs: status === 'waiting' ? 600_000 : status === 'done' ? 30_000 : status === 'error' ? 60_000 : 35_000,
     ts: Date.now(),
   };
 }
@@ -445,7 +446,7 @@ async function flush() {
   for (const [session, v] of desired) {
     const prev = visible.get(session);
     const changed = !prev || prev.status !== v.status;
-    const heartbeat = prev && ['working', 'waiting'].includes(v.status) && now - prev.at > 25_000;
+    const heartbeat = prev && ['working', 'waiting'].includes(v.status) && now - prev.at > 15_000;
     if (changed || heartbeat) {
       const ok = await sendKurocat(petPayload(v.st, v.status, v.text, session));
       if (ok) visible.set(session, { status: v.status, at: now, provider: v.st.provider });

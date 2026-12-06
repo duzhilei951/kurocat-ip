@@ -1,7 +1,8 @@
 {
   "kurocatUrl": "http://127.0.0.1:27420/agent/event",
   "pollMs": 1500,
-  "snapshotMs": 5000,
+  "snapshotMs": 2000,
   "maxAgeMs": 60000,
-  "maxBubbles": 4
+  "maxBubbles": 4,
+  "autoType": false
 }

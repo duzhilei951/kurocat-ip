@@ -5,7 +5,7 @@
 ## 数据源
 
 - **主通道**：T3 Code 的 MCP Events（`thread.run_settled` / `thread.needs_input` / `thread.input_resolved` / `pr.watch_wake`）。
-- **兜底/种子**：`t3 thread list --json` 每 5 秒快照一次，覆盖所有 provider 的归一化 `status`。
+- **兜底/种子**：`t3 thread list --json` / `t3_thread_list` 每 2 秒快照一次，覆盖所有 provider 的归一化 `status`。
 - **鉴权**：启动时执行 `t3 auth session issue --subject mcp-client --scope orchestration:read --ttl 30d --token-only`，只申请只读权限；令牌缓存在 `%APPDATA%\kurocat-ip\t3-token.json`，24 小时后或 401 时重签。
 
 ## 运行
@@ -21,7 +21,7 @@ node "F:\智能体开发\开源项目\我的开源项目\kurocat-ip\bridge\bridg
 
 | T3 状态/事件 | KuroCat |
 |---|---|
-| running / starting / preparing / queued | working（自动敲键盘） |
+| running / starting / preparing / queued | working（仅显示状态气泡，不自动敲键盘；如需开启可在 `bridge.config.json` 设 `"autoType": true`） |
 | waiting / thread.needs_input | waiting（响铃） |
 | thread.input_resolved | working |
 | completed | done（响铃） |
