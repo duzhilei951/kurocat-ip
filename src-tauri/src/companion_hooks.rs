@@ -1,3 +1,4 @@
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -710,6 +711,928 @@ pub(crate) fn repair_legacy_companion_hooks_on_startup() -> usize {
     repair_legacy_companion_hooks_in_home(&home, cfg!(windows))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClientSchemaKind {
+    NestedHooks,
+    GeminiHooks,
+    CursorHooks,
+    WindsurfHooks,
+    Antigravity,
+    OpenCodePlugin,
+    BridgeWatcher,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AgentClientMeta {
+    id: &'static str,
+    name: &'static str,
+    source_name: &'static str,
+    category: &'static str,
+    schema: ClientSchemaKind,
+}
+
+const AGENT_CLIENTS: &[AgentClientMeta] = &[
+    AgentClientMeta {
+        id: "claude",
+        name: "Claude Code",
+        source_name: "Claude",
+        category: "hook",
+        schema: ClientSchemaKind::NestedHooks,
+    },
+    AgentClientMeta {
+        id: "codex",
+        name: "Codex CLI",
+        source_name: "Codex",
+        category: "hook",
+        schema: ClientSchemaKind::NestedHooks,
+    },
+    AgentClientMeta {
+        id: "antigravity",
+        name: "Antigravity",
+        source_name: "Antigravity",
+        category: "hook",
+        schema: ClientSchemaKind::Antigravity,
+    },
+    AgentClientMeta {
+        id: "cursor",
+        name: "Cursor",
+        source_name: "Cursor",
+        category: "hook",
+        schema: ClientSchemaKind::CursorHooks,
+    },
+    AgentClientMeta {
+        id: "windsurf",
+        name: "Windsurf",
+        source_name: "Windsurf",
+        category: "hook",
+        schema: ClientSchemaKind::WindsurfHooks,
+    },
+    AgentClientMeta {
+        id: "gemini",
+        name: "Gemini CLI",
+        source_name: "Gemini",
+        category: "hook",
+        schema: ClientSchemaKind::GeminiHooks,
+    },
+    AgentClientMeta {
+        id: "workbuddy",
+        name: "WorkBuddy / CodeBuddy",
+        source_name: "WorkBuddy",
+        category: "hook",
+        schema: ClientSchemaKind::NestedHooks,
+    },
+    AgentClientMeta {
+        id: "qwen",
+        name: "Qwen Code",
+        source_name: "Qwen",
+        category: "hook",
+        schema: ClientSchemaKind::NestedHooks,
+    },
+    AgentClientMeta {
+        id: "opencode",
+        name: "OpenCode",
+        source_name: "OpenCode",
+        category: "plugin",
+        schema: ClientSchemaKind::OpenCodePlugin,
+    },
+    AgentClientMeta {
+        id: "cherrystudio",
+        name: "Cherry Studio",
+        source_name: "Cherry Studio",
+        category: "bridge",
+        schema: ClientSchemaKind::BridgeWatcher,
+    },
+    AgentClientMeta {
+        id: "t3code",
+        name: "T3 Code",
+        source_name: "T3",
+        category: "bridge",
+        schema: ClientSchemaKind::BridgeWatcher,
+    },
+];
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentIntegrationStatus {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub detected: bool,
+    pub status: String,
+    pub can_install: bool,
+    pub can_uninstall: bool,
+    pub target_path: String,
+    pub detail: String,
+}
+
+fn cherry_studio_data_dir_from_env(home: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("CherryStudio");
+        }
+        return home.join("AppData").join("Roaming").join("CherryStudio");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return home
+            .join("Library")
+            .join("Application Support")
+            .join("CherryStudio");
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            return PathBuf::from(xdg).join("CherryStudio");
+        }
+        return home.join(".config").join("CherryStudio");
+    }
+}
+
+fn client_target_path(home: &Path, cherry_dir: Option<&Path>, id: &str) -> Option<PathBuf> {
+    match id {
+        "claude" => Some(home.join(".claude").join("settings.json")),
+        "codex" => Some(home.join(".codex").join("hooks.json")),
+        "antigravity" => Some(home.join(".gemini").join("config").join("hooks.json")),
+        "cursor" => Some(home.join(".cursor").join("hooks.json")),
+        "windsurf" => Some(home.join(".codeium").join("windsurf").join("hooks.json")),
+        "gemini" => Some(home.join(".gemini").join("settings.json")),
+        "workbuddy" => Some(home.join(".codebuddy").join("settings.json")),
+        "qwen" => Some(home.join(".qwen").join("settings.json")),
+        "opencode" => Some(
+            home.join(".config")
+                .join("opencode")
+                .join("plugins")
+                .join("kurocat.js"),
+        ),
+        "t3code" => Some(home.join(".t3")),
+        "cherrystudio" => Some(
+            cherry_dir
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| cherry_studio_data_dir_from_env(home)),
+        ),
+        _ => None,
+    }
+}
+
+fn detect_client_installed(home: &Path, cherry_dir: Option<&Path>, id: &str) -> bool {
+    match id {
+        "claude" => home.join(".claude").exists(),
+        "codex" => home.join(".codex").exists(),
+        "antigravity" => {
+            home.join(".gemini").join("config").exists()
+                || home.join(".gemini").join("antigravity").exists()
+        }
+        "cursor" => home.join(".cursor").exists(),
+        "windsurf" => {
+            home.join(".codeium").join("windsurf").exists() || home.join(".codeium").exists()
+        }
+        "gemini" => home.join(".gemini").exists(),
+        "workbuddy" => home.join(".codebuddy").exists(),
+        "qwen" => home.join(".qwen").exists(),
+        "opencode" => {
+            home.join(".config").join("opencode").exists() || home.join(".opencode").exists()
+        }
+        "t3code" => home.join(".t3").exists(),
+        "cherrystudio" => cherry_dir
+            .map(|p| p.exists())
+            .unwrap_or_else(|| cherry_studio_data_dir_from_env(home).exists()),
+        _ => false,
+    }
+}
+
+fn exe_paths_match(found: &str, expected: &str) -> bool {
+    let a = found.trim().replace('/', "\\");
+    let b = expected.trim().replace('/', "\\");
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        found.trim() == expected.trim()
+    }
+}
+
+fn is_safe_target_for_write(home: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(home) else {
+        return false;
+    };
+    if rel
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    if path.exists() {
+        return is_safe_user_config_path(home, path);
+    }
+    let mut cur = home.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp.as_os_str());
+        if cur.exists() {
+            let Ok(meta) = fs::symlink_metadata(&cur) else {
+                return false;
+            };
+            if is_reparse_point_or_symlink(&meta) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn write_or_update_json_safely<F>(home: &Path, path: &Path, update_fn: F) -> Result<bool, String>
+where
+    F: FnOnce(&mut Value) -> Result<bool, String>,
+{
+    if !is_safe_target_for_write(home, path) {
+        return Err("目标配置路径存在符号链接或权限风险，已中止写入".to_string());
+    }
+
+    let existed = path.is_file();
+    let (original_bytes, has_bom, use_crlf, trailing_nl, mut doc) = if existed {
+        let bytes = fs::read(path).map_err(|e| format!("读取现有配置失败: {e}"))?;
+        let bom = bytes.starts_with(UTF8_BOM);
+        let body = if bom {
+            &bytes[UTF8_BOM.len()..]
+        } else {
+            &bytes[..]
+        };
+        let source = std::str::from_utf8(body)
+            .map_err(|_| "现有配置文件不是有效的 UTF-8 文本，已跳过修改".to_string())?;
+        let parsed: Value = serde_json::from_str(source).map_err(|_| {
+            "现有配置文件包含注释或非标准 JSON 格式，为防覆盖您的设置，请改用「复制配置」手动合并"
+                .to_string()
+        })?;
+        if !parsed.is_object() {
+            return Err("现有配置根节点不是 JSON 对象，已中止写入".to_string());
+        }
+        (
+            Some(bytes),
+            bom,
+            source.contains("\r\n"),
+            source.ends_with('\n'),
+            parsed,
+        )
+    } else {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+        }
+        (None, false, cfg!(windows), true, json!({}))
+    };
+
+    let changed = update_fn(&mut doc)?;
+    if !changed {
+        return Ok(false);
+    }
+
+    let mut rendered =
+        serde_json::to_string_pretty(&doc).map_err(|e| format!("序列化配置失败: {e}"))?;
+    if use_crlf {
+        rendered = rendered.replace('\n', "\r\n");
+    }
+    if trailing_nl {
+        rendered.push_str(if use_crlf { "\r\n" } else { "\n" });
+    }
+
+    let reparsed: Value =
+        serde_json::from_str(&rendered).map_err(|e| format!("校验输出 JSON 失败: {e}"))?;
+    if reparsed != doc {
+        return Err("输出 JSON 往返校验不一致，已中止写入".to_string());
+    }
+
+    let mut new_bytes = Vec::with_capacity(rendered.len() + if has_bom { 3 } else { 0 });
+    if has_bom {
+        new_bytes.extend_from_slice(UTF8_BOM);
+    }
+    new_bytes.extend_from_slice(rendered.as_bytes());
+
+    let tmp_path = unique_sibling_path(path, "install", "tmp");
+    let write_tmp_ok = (|| -> std::io::Result<()> {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        f.write_all(&new_bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_tmp_ok {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("写入临时配置失败: {e}"));
+    }
+
+    if let Some(orig) = original_bytes {
+        let current = fs::read(path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            format!("复检原配置失败: {e}")
+        })?;
+        if current != orig {
+            let _ = fs::remove_file(&tmp_path);
+            return Err("检测到原配置文件在写入期间被外部修改，已安全取消".to_string());
+        }
+        let bak_path = unique_sibling_path(path, "backup", "bak");
+        let bak_ok = (|| -> std::io::Result<()> {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&bak_path)?;
+            f.write_all(&orig)?;
+            f.sync_all()?;
+            Ok(())
+        })();
+        if bak_ok.is_err() || fs::read(&bak_path).ok().as_deref() != Some(orig.as_slice()) {
+            let _ = fs::remove_file(&tmp_path);
+            let _ = fs::remove_file(&bak_path);
+            return Err("创建 .bak 备份失败，已取消写入".to_string());
+        }
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("替换目标配置文件失败: {e}"));
+    }
+
+    Ok(true)
+}
+
+fn nested_events_for_client(id: &str) -> &'static [(&'static str, bool)] {
+    match id {
+        "codex" => &[
+            ("UserPromptSubmit", false),
+            ("PreToolUse", true),
+            ("PostToolUse", true),
+            ("PostToolUseFailure", true),
+            ("Interrupt", false),
+            ("Stop", false),
+            ("SessionEnd", false),
+        ],
+        _ => &[
+            ("UserPromptSubmit", false),
+            ("PreToolUse", true),
+            ("PostToolUse", true),
+            ("PostToolUseFailure", true),
+            ("PermissionRequest", false),
+            ("Stop", false),
+            ("SessionEnd", false),
+        ],
+    }
+}
+
+fn nested_group_has_kurocat(group: &Value, source_name: &str) -> (bool, Vec<ParsedKuroCatCmd>) {
+    let Some(obj) = group.as_object() else {
+        return (false, vec![]);
+    };
+    if let Some(cmd) = obj.get("command").and_then(|v| v.as_str()) {
+        if let Some(p) = parse_kurocat_hook_command(cmd, source_name) {
+            return (true, vec![p]);
+        }
+    }
+    let Some(hooks) = obj.get("hooks").and_then(|v| v.as_array()) else {
+        return (false, vec![]);
+    };
+    let mut found = Vec::new();
+    for h in hooks {
+        if let Some(ho) = h.as_object() {
+            if let Some(p) = handler_matches_kurocat(ho, source_name, false) {
+                found.push(p);
+            }
+        }
+    }
+    (!found.is_empty(), found)
+}
+
+fn strip_nested_kurocat_from_group(group: &mut Value, source_name: &str) -> bool {
+    let Some(obj) = group.as_object_mut() else {
+        return false;
+    };
+    if obj
+        .get("command")
+        .and_then(|v| v.as_str())
+        .and_then(|c| parse_kurocat_hook_command(c, source_name))
+        .is_some()
+    {
+        return true;
+    }
+    let Some(Value::Array(hooks)) = obj.get_mut("hooks") else {
+        return false;
+    };
+    hooks.retain(|h| {
+        h.as_object()
+            .and_then(|ho| handler_matches_kurocat(ho, source_name, false))
+            .is_none()
+    });
+    hooks.is_empty()
+}
+
+fn uninstall_json_hooks(doc: &mut Value, meta: &AgentClientMeta) -> bool {
+    let Some(root) = doc.as_object_mut() else {
+        return false;
+    };
+    match meta.schema {
+        ClientSchemaKind::Antigravity => {
+            let mut changed = false;
+            let keys: Vec<String> = root.keys().cloned().collect();
+            for key in keys {
+                let mut remove_section = false;
+                if let Some(Value::Object(section)) = root.get_mut(&key) {
+                    let events: Vec<String> = section.keys().cloned().collect();
+                    for ev in events {
+                        if let Some(Value::Array(arr)) = section.get_mut(&ev) {
+                            let before_json = Value::Array(arr.clone());
+                            let kept: Vec<Value> = std::mem::take(arr)
+                                .into_iter()
+                                .filter_map(|mut item| {
+                                    if strip_nested_kurocat_from_group(&mut item, "Antigravity") {
+                                        None
+                                    } else {
+                                        Some(item)
+                                    }
+                                })
+                                .collect();
+                            *arr = kept;
+                            if Value::Array(arr.clone()) != before_json {
+                                changed = true;
+                            }
+                            if arr.is_empty() {
+                                section.remove(&ev);
+                                changed = true;
+                            }
+                        }
+                    }
+                    if section.is_empty() && key.starts_with("kurocat") {
+                        remove_section = true;
+                    }
+                }
+                if remove_section {
+                    root.remove(&key);
+                    changed = true;
+                }
+            }
+            changed
+        }
+        ClientSchemaKind::CursorHooks | ClientSchemaKind::WindsurfHooks => {
+            let Some(Value::Object(hooks)) = root.get_mut("hooks") else {
+                return false;
+            };
+            let mut changed = false;
+            let events: Vec<String> = hooks.keys().cloned().collect();
+            for ev in events {
+                if let Some(Value::Array(arr)) = hooks.get_mut(&ev) {
+                    let before = arr.len();
+                    arr.retain(|item| {
+                        item.as_object()
+                            .and_then(|o| o.get("command").and_then(|v| v.as_str()))
+                            .and_then(|c| parse_kurocat_hook_command(c, meta.source_name))
+                            .is_none()
+                    });
+                    if arr.len() != before {
+                        changed = true;
+                    }
+                    if arr.is_empty() {
+                        hooks.remove(&ev);
+                        changed = true;
+                    }
+                }
+            }
+            changed
+        }
+        ClientSchemaKind::NestedHooks | ClientSchemaKind::GeminiHooks => {
+            let Some(Value::Object(hooks)) = root.get_mut("hooks") else {
+                return false;
+            };
+            let mut changed = false;
+            let events: Vec<String> = hooks.keys().cloned().collect();
+            for ev in events {
+                if let Some(Value::Array(arr)) = hooks.get_mut(&ev) {
+                    let before_json = Value::Array(arr.clone());
+                    let kept: Vec<Value> = std::mem::take(arr)
+                        .into_iter()
+                        .filter_map(|mut item| {
+                            if strip_nested_kurocat_from_group(&mut item, meta.source_name) {
+                                None
+                            } else {
+                                Some(item)
+                            }
+                        })
+                        .collect();
+                    *arr = kept;
+                    if Value::Array(arr.clone()) != before_json {
+                        changed = true;
+                    }
+                    if arr.is_empty() {
+                        hooks.remove(&ev);
+                        changed = true;
+                    }
+                }
+            }
+            changed
+        }
+        ClientSchemaKind::OpenCodePlugin | ClientSchemaKind::BridgeWatcher => false,
+    }
+}
+
+fn install_json_hooks(doc: &mut Value, meta: &AgentClientMeta, exe: &str) -> Result<bool, String> {
+    let before = doc.clone();
+    uninstall_json_hooks(doc, meta);
+    let root = doc
+        .as_object_mut()
+        .ok_or_else(|| "配置根节点必须是 JSON 对象".to_string())?;
+
+    match meta.schema {
+        ClientSchemaKind::NestedHooks => {
+            let cmd = format!("\"{}\" --hook --source {}", exe, meta.source_name);
+            let hooks_obj = root
+                .entry("hooks")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or_else(|| "hooks 字段不是 JSON 对象，已中止写入".to_string())?;
+            for &(ev_name, with_matcher) in nested_events_for_client(meta.id) {
+                let entry = if with_matcher {
+                    json!({
+                        "matcher": ".*",
+                        "hooks": [{ "type": "command", "command": cmd, "timeout": 3 }]
+                    })
+                } else {
+                    json!({
+                        "hooks": [{ "type": "command", "command": cmd, "timeout": 3 }]
+                    })
+                };
+                let arr = hooks_obj
+                    .entry(ev_name)
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .ok_or_else(|| format!("hooks.{ev_name} 不是数组，已中止写入"))?;
+                arr.push(entry);
+            }
+        }
+        ClientSchemaKind::GeminiHooks => {
+            let cmd = format!("\"{}\" --hook --source Gemini", exe);
+            let hooks_obj = root
+                .entry("hooks")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or_else(|| "hooks 字段不是 JSON 对象，已中止写入".to_string())?;
+            for ev_name in [
+                "BeforeAgent",
+                "BeforeTool",
+                "AfterTool",
+                "AfterAgent",
+                "Notification",
+                "SessionEnd",
+            ] {
+                let entry = json!({
+                    "matcher": ".*",
+                    "hooks": [{ "name": "kurocat", "type": "command", "command": cmd, "timeout": 3000 }]
+                });
+                let arr = hooks_obj
+                    .entry(ev_name)
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .ok_or_else(|| format!("hooks.{ev_name} 不是数组，已中止写入"))?;
+                arr.push(entry);
+            }
+        }
+        ClientSchemaKind::CursorHooks => {
+            if !root.contains_key("version") {
+                root.insert("version".to_string(), json!(1));
+            }
+            let template = cursor_config(exe);
+            let tpl_hooks = template["hooks"].as_object().unwrap();
+            let hooks_obj = root
+                .entry("hooks")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or_else(|| "hooks 字段不是 JSON 对象，已中止写入".to_string())?;
+            for (ev_name, tpl_arr) in tpl_hooks {
+                let arr = hooks_obj
+                    .entry(ev_name.clone())
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .ok_or_else(|| format!("hooks.{ev_name} 不是数组，已中止写入"))?;
+                if let Some(items) = tpl_arr.as_array() {
+                    arr.extend(items.iter().cloned());
+                }
+            }
+        }
+        ClientSchemaKind::WindsurfHooks => {
+            let cmd = format!("\"{}\" --hook --source Windsurf", exe);
+            let hooks_obj = root
+                .entry("hooks")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or_else(|| "hooks 字段不是 JSON 对象，已中止写入".to_string())?;
+            for ev_name in [
+                "pre_user_prompt",
+                "pre_write_code",
+                "pre_run_command",
+                "pre_read_code",
+                "pre_mcp_tool_use",
+                "post_cascade_response",
+            ] {
+                let arr = hooks_obj
+                    .entry(ev_name)
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .ok_or_else(|| format!("hooks.{ev_name} 不是数组，已中止写入"))?;
+                arr.push(json!({ "command": cmd }));
+            }
+        }
+        ClientSchemaKind::Antigravity => {
+            let template = antigravity_config(exe);
+            root.insert(
+                "kurocat-companion".to_string(),
+                template["kurocat-companion"].clone(),
+            );
+        }
+        ClientSchemaKind::OpenCodePlugin | ClientSchemaKind::BridgeWatcher => {
+            return Ok(false);
+        }
+    }
+
+    Ok(*doc != before)
+}
+
+fn inspect_hook_file(path: &Path, meta: &AgentClientMeta, exe: &str) -> &'static str {
+    if !path.is_file() {
+        return "not_installed";
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return "not_installed";
+    };
+    let body = bytes.strip_prefix(UTF8_BOM).unwrap_or(&bytes);
+    let Ok(source) = std::str::from_utf8(body) else {
+        return "invalid_json";
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(source) else {
+        return "invalid_json";
+    };
+    let Some(root) = doc.as_object() else {
+        return "not_installed";
+    };
+
+    let mut matched = Vec::new();
+    let mut has_legacy = false;
+
+    match meta.schema {
+        ClientSchemaKind::Antigravity => {
+            for section in root.values() {
+                if let Some(sec_obj) = section.as_object() {
+                    for (ev_name, arr_val) in sec_obj {
+                        if let Some(arr) = arr_val.as_array() {
+                            for item in arr {
+                                let (has_kc, cmds) = nested_group_has_kurocat(item, "Antigravity");
+                                if has_kc {
+                                    if ev_name == "PreToolUse" {
+                                        has_legacy = true;
+                                    }
+                                    matched.extend(cmds);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ClientSchemaKind::CursorHooks => {
+            if let Some(hooks) = root.get("hooks").and_then(|v| v.as_object()) {
+                for (ev_name, arr_val) in hooks {
+                    if let Some(arr) = arr_val.as_array() {
+                        for item in arr {
+                            let (has_kc, cmds) = nested_group_has_kurocat(item, "Cursor");
+                            if has_kc {
+                                if ev_name == "beforeSubmitPrompt"
+                                    || ev_name == "preToolUse"
+                                    || (cfg!(windows) && !cmds.iter().all(|c| c.used_ps_call_op))
+                                {
+                                    has_legacy = true;
+                                }
+                                matched.extend(cmds);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ClientSchemaKind::WindsurfHooks
+        | ClientSchemaKind::NestedHooks
+        | ClientSchemaKind::GeminiHooks => {
+            if let Some(hooks) = root.get("hooks").and_then(|v| v.as_object()) {
+                for arr_val in hooks.values() {
+                    if let Some(arr) = arr_val.as_array() {
+                        for item in arr {
+                            let (_, cmds) = nested_group_has_kurocat(item, meta.source_name);
+                            matched.extend(cmds);
+                        }
+                    }
+                }
+            }
+        }
+        ClientSchemaKind::OpenCodePlugin | ClientSchemaKind::BridgeWatcher => {}
+    }
+
+    if matched.is_empty() {
+        return "not_installed";
+    }
+    if has_legacy || matched.iter().any(|c| !exe_paths_match(&c.exe_path, exe)) {
+        return "needs_update";
+    }
+    "installed"
+}
+
+fn build_client_status(
+    home: &Path,
+    cherry_dir: Option<&Path>,
+    meta: &AgentClientMeta,
+    exe: &str,
+) -> AgentIntegrationStatus {
+    let detected = detect_client_installed(home, cherry_dir, meta.id);
+    let target = client_target_path(home, cherry_dir, meta.id);
+    let target_path = target
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let (status, can_install, can_uninstall, detail) = match meta.schema {
+        ClientSchemaKind::BridgeWatcher => {
+            if detected {
+                let detail = if meta.id == "cherrystudio" {
+                    "已在后台桥接中启用零 Token 日志监听".to_string()
+                } else {
+                    "已通过 T3 桥接脚本实时同步线程状态".to_string()
+                };
+                ("passive".to_string(), false, false, detail)
+            } else {
+                (
+                    "not_detected".to_string(),
+                    false,
+                    false,
+                    "未在本机检测到数据目录".to_string(),
+                )
+            }
+        }
+        ClientSchemaKind::OpenCodePlugin => {
+            let installed = target.as_ref().map(|p| p.is_file()).unwrap_or(false);
+            let status = if installed { "installed" } else { "not_installed" };
+            let detail = if installed {
+                "原生插件 kurocat.js 已就绪".to_string()
+            } else if detected {
+                "检测到 OpenCode，可一键部署原生插件".to_string()
+            } else {
+                "未检测到 ~/.config/opencode，仍可预写入插件".to_string()
+            };
+            (status.to_string(), true, installed, detail)
+        }
+        _ => {
+            let st = target
+                .as_deref()
+                .map(|p| inspect_hook_file(p, meta, exe))
+                .unwrap_or("not_installed");
+            let can_uninstall = matches!(st, "installed" | "needs_update");
+            let detail = match st {
+                "installed" => "Hook 已接入且路径匹配当前程序".to_string(),
+                "needs_update" => "检测到旧版或路径变更，建议点击「更新」".to_string(),
+                "invalid_json" => "现有配置含注释或语法异常，请手动复制合并".to_string(),
+                _ if detected => "已检测到本机客户端，可一键接入 Hook".to_string(),
+                _ => "未检测到客户端目录（若已安装可强行写入）".to_string(),
+            };
+            (st.to_string(), st != "invalid_json", can_uninstall, detail)
+        }
+    };
+
+    AgentIntegrationStatus {
+        id: meta.id.to_string(),
+        name: meta.name.to_string(),
+        category: meta.category.to_string(),
+        detected,
+        status,
+        can_install,
+        can_uninstall,
+        target_path,
+        detail,
+    }
+}
+
+pub(crate) fn scan_agent_integrations_in_home(
+    home: &Path,
+    cherry_dir: Option<&Path>,
+    exe: &str,
+) -> Vec<AgentIntegrationStatus> {
+    let mut items: Vec<AgentIntegrationStatus> = AGENT_CLIENTS
+        .iter()
+        .map(|meta| build_client_status(home, cherry_dir, meta, exe))
+        .collect();
+    // Put detected / installed / actionable items first while preserving catalog order within each group.
+    items.sort_by_key(|item| match (item.status.as_str(), item.detected) {
+        ("needs_update", _) => 0,
+        ("installed", _) => 1,
+        ("passive", _) => 2,
+        (_, true) => 3,
+        _ => 4,
+    });
+    items
+}
+
+pub(crate) fn scan_agent_integrations(exe: &str) -> Vec<AgentIntegrationStatus> {
+    let Some(home) = current_user_home_dir() else {
+        return vec![];
+    };
+    scan_agent_integrations_in_home(&home, None, exe)
+}
+
+pub(crate) fn install_agent_integration_in_home(
+    home: &Path,
+    client_id: &str,
+    exe: &str,
+    port: u16,
+) -> Result<AgentIntegrationStatus, String> {
+    let meta = AGENT_CLIENTS
+        .iter()
+        .find(|m| m.id == client_id)
+        .ok_or_else(|| format!("未知的客户端标识: {client_id}"))?;
+    let target = client_target_path(home, None, client_id)
+        .ok_or_else(|| format!("无法确定 {client_id} 配置路径"))?;
+
+    match meta.schema {
+        ClientSchemaKind::BridgeWatcher => {
+            return Err("该客户端通过后台桥接自动同步，无需写入本地 Hook".to_string());
+        }
+        ClientSchemaKind::OpenCodePlugin => {
+            if !is_safe_target_for_write(home, &target) {
+                return Err("OpenCode 插件路径存在符号链接风险，已中止写入".to_string());
+            }
+            let src = crate::mcp::ensure_opencode_bridge_plugin(port)
+                .ok_or_else(|| "生成 OpenCode 插件源文件失败".to_string())?;
+            let bytes = fs::read(&src).map_err(|e| format!("读取 OpenCode 插件源文件失败: {e}"))?;
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建插件目录失败: {e}"))?;
+            }
+            let tmp = unique_sibling_path(&target, "plugin", "tmp");
+            fs::write(&tmp, &bytes).map_err(|e| format!("写入临时插件文件失败: {e}"))?;
+            if let Err(e) = fs::rename(&tmp, &target) {
+                let _ = fs::remove_file(&tmp);
+                return Err(format!("安装 OpenCode 插件失败: {e}"));
+            }
+        }
+        _ => {
+            write_or_update_json_safely(home, &target, |doc| install_json_hooks(doc, meta, exe))?;
+        }
+    }
+
+    Ok(build_client_status(home, None, meta, exe))
+}
+
+pub(crate) fn install_agent_integration(
+    client_id: &str,
+    exe: &str,
+    port: u16,
+) -> Result<AgentIntegrationStatus, String> {
+    let home = current_user_home_dir().ok_or_else(|| "无法获取当前用户主目录".to_string())?;
+    install_agent_integration_in_home(&home, client_id, exe, port)
+}
+
+pub(crate) fn uninstall_agent_integration_in_home(
+    home: &Path,
+    client_id: &str,
+    exe: &str,
+) -> Result<AgentIntegrationStatus, String> {
+    let meta = AGENT_CLIENTS
+        .iter()
+        .find(|m| m.id == client_id)
+        .ok_or_else(|| format!("未知的客户端标识: {client_id}"))?;
+    let target = client_target_path(home, None, client_id)
+        .ok_or_else(|| format!("无法确定 {client_id} 配置路径"))?;
+
+    match meta.schema {
+        ClientSchemaKind::BridgeWatcher => {
+            return Err("该客户端未写入本地 Hook 文件".to_string());
+        }
+        ClientSchemaKind::OpenCodePlugin => {
+            if target.exists() {
+                if !is_safe_user_config_path(home, &target) {
+                    return Err("插件路径存在安全风险，已中止移除".to_string());
+                }
+                fs::remove_file(&target).map_err(|e| format!("移除 OpenCode 插件失败: {e}"))?;
+            }
+        }
+        _ => {
+            if target.is_file() {
+                write_or_update_json_safely(home, &target, |doc| {
+                    Ok(uninstall_json_hooks(doc, meta))
+                })?;
+            }
+        }
+    }
+
+    Ok(build_client_status(home, None, meta, exe))
+}
+
+pub(crate) fn uninstall_agent_integration(
+    client_id: &str,
+    exe: &str,
+) -> Result<AgentIntegrationStatus, String> {
+    let home = current_user_home_dir().ok_or_else(|| "无法获取当前用户主目录".to_string())?;
+    uninstall_agent_integration_in_home(&home, client_id, exe)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -970,6 +1893,73 @@ mod tests {
 
         assert_eq!(repair_legacy_companion_hooks_in_home(&home, true), 0);
         assert_eq!(fs::read(&agy_path).unwrap(), raw);
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn scanner_and_installer_preserve_user_hooks_and_roundtrip_cleanly() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!(
+            "kurocat-hub-test-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        let claude_settings = home.join(".claude").join("settings.json");
+        fs::write(
+            &claude_settings,
+            serde_json::to_string_pretty(&json!({
+                "model": "claude-sonnet",
+                "hooks": {
+                    "PreToolUse": [{
+                        "matcher": "Bash",
+                        "hooks": [{ "type": "command", "command": "./my-guard.sh" }]
+                    }]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let exe = if cfg!(windows) {
+            r"C:\Apps\KuroCat.exe"
+        } else {
+            "/usr/bin/KuroCat"
+        };
+
+        let before_scan = scan_agent_integrations_in_home(&home, None, exe);
+        let claude_before = before_scan.iter().find(|i| i.id == "claude").unwrap();
+        assert!(claude_before.detected);
+        assert_eq!(claude_before.status, "not_installed");
+
+        let after_install = install_agent_integration_in_home(&home, "claude", exe, 27420).unwrap();
+        assert_eq!(after_install.status, "installed");
+        assert!(after_install.can_uninstall);
+
+        let installed_doc: Value =
+            serde_json::from_slice(&fs::read(&claude_settings).unwrap()).unwrap();
+        assert_eq!(installed_doc["model"], "claude-sonnet");
+        assert_eq!(
+            installed_doc["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            "./my-guard.sh"
+        );
+        assert!(installed_doc["hooks"]["Stop"].is_array());
+
+        let after_uninstall = uninstall_agent_integration_in_home(&home, "claude", exe).unwrap();
+        assert_eq!(after_uninstall.status, "not_installed");
+        let cleaned_doc: Value =
+            serde_json::from_slice(&fs::read(&claude_settings).unwrap()).unwrap();
+        assert_eq!(cleaned_doc["model"], "claude-sonnet");
+        assert_eq!(
+            cleaned_doc["hooks"]["PreToolUse"].as_array().unwrap().len(),
+            1
+        );
+        assert!(cleaned_doc["hooks"].get("Stop").is_none());
 
         let _ = fs::remove_dir_all(&home);
     }

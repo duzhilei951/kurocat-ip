@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -18,6 +19,7 @@ const APP_DATA = process.env.APPDATA || (
     : process.env.XDG_CONFIG_HOME || path.join(HOME, '.config')
 );
 const TOKEN_FILE = path.join(APP_DATA, 'kurocat-ip', 't3-token.json');
+const CHERRY_LOG_DIR = path.join(APP_DATA, 'CherryStudio', 'logs');
 const LOG_FILE = path.join(HERE, 'bridge.log');
 
 const config = {
@@ -26,6 +28,10 @@ const config = {
   snapshotMs: 2000,
   maxAgeMs: 60000,
   maxBubbles: 4,
+  doneDisplayMs: 12000,
+  showDone: true,
+  lockPort: 27429,
+  cherryStudio: true,
   autoType: false,
   sound: false,
   ...readJson(path.join(HERE, 'bridge.config.json'), {}),
@@ -35,6 +41,14 @@ const events = ['thread.run_settled', 'thread.needs_input', 'thread.input_resolv
 const cursors = new Map();
 const states = new Map();
 const visible = new Map(); // session -> { status, text, at, provider }
+const cherryCtx = {
+  active: false,
+  lastModel: '',
+  lastActivityAt: 0,
+  filePath: null,
+  offset: 0,
+  partial: '',
+};
 let token = null;
 let tokenIssuedAt = 0;
 let origin = null;
@@ -42,6 +56,7 @@ let lastPollErrorAt = 0;
 let lastKurocatErrorAt = 0;
 let snapshotBusy = false;
 let lastT3AliveAt = Date.now();
+let lockServer = null;
 const BRIDGE_START = Date.now();
 
 function readJson(p, fallback) {
@@ -247,12 +262,29 @@ function statusFromSnapshot(status) {
 
 const DONE_RETIRE_MS = 12_000;
 const STALE_IDLE_PRUNE_MS = 600_000;
+const CHERRY_STALE_MS = 60_000;
+
+function getDoneRetireMs(options = config) {
+  const n = Number(options?.doneDisplayMs);
+  return Number.isFinite(n) && n >= 0 ? n : DONE_RETIRE_MS;
+}
+
+function shouldShowDone(options = config) {
+  return options?.showDone !== false;
+}
+
+function sessionKeyForState(st) {
+  if (st?.session) return st.session;
+  return `t3:${String(st?.id || 'unknown').slice(0, 8)}`;
+}
 
 function upsertState(threadId, patch = {}, stateMap = states) {
   let st = stateMap.get(threadId);
   if (!st) {
     st = {
       id: threadId,
+      session: patch.session || `t3:${String(threadId).slice(0, 8)}`,
+      sourceKind: patch.sourceKind || 't3',
       title: 'T3 thread',
       provider: 'T3',
       status: 'idle',
@@ -273,8 +305,9 @@ function upsertState(threadId, patch = {}, stateMap = states) {
   return st;
 }
 
-function applySnapshotThreads(list, now = Date.now(), stateMap = states) {
+function applySnapshotThreads(list, now = Date.now(), stateMap = states, options = config) {
   const seen = new Set();
+  const showDone = shouldShowDone(options);
 
   for (const t of list) {
     if (!t?.threadId) continue;
@@ -286,6 +319,8 @@ function applySnapshotThreads(list, now = Date.now(), stateMap = states) {
     const effectiveStatus = isSettled && rawStatus !== 'working' ? 'idle' : rawStatus;
     const runId = t.latestRunId || null;
     const metaPatch = {
+      sourceKind: 't3',
+      session: `t3:${id.slice(0, 8)}`,
       title: String(t.title || 'T3 thread').slice(0, 48),
       provider: providerName(t.providerInstanceId),
       updatedAt: t.updatedAt || new Date(now).toISOString(),
@@ -333,7 +368,7 @@ function applySnapshotThreads(list, now = Date.now(), stateMap = states) {
       continue;
     }
 
-    if (effectiveStatus === 'idle') {
+    if (effectiveStatus === 'idle' || (effectiveStatus === 'done' && !showDone)) {
       st.status = 'idle';
       st.doneAt = 0;
       st.suppressDone = true;
@@ -363,6 +398,7 @@ function applySnapshotThreads(list, now = Date.now(), stateMap = states) {
   }
 
   for (const [id, st] of stateMap) {
+    if (st.sourceKind && st.sourceKind !== 't3') continue;
     if (!seen.has(id)) {
       if (!['done', 'error'].includes(st.status)) {
         st.status = 'idle';
@@ -375,9 +411,18 @@ function applySnapshotThreads(list, now = Date.now(), stateMap = states) {
   }
 }
 
-function retireExpired(now = Date.now(), stateMap = states) {
+function retireExpired(now = Date.now(), stateMap = states, options = config) {
+  const doneRetireMs = getDoneRetireMs(options);
+  const showDone = shouldShowDone(options);
   for (const st of stateMap.values()) {
-    if ((st.status === 'done' || st.status === 'error') && st.doneAt && now - st.doneAt >= DONE_RETIRE_MS) {
+    if (st.status === 'done' && !showDone) {
+      st.status = 'idle';
+      st.doneAt = 0;
+      st.suppressDone = true;
+      if (st.latestRunId) st.finishedRunId = st.latestRunId;
+      continue;
+    }
+    if ((st.status === 'done' || st.status === 'error') && st.doneAt && now - st.doneAt >= doneRetireMs) {
       st.status = 'idle';
       st.doneAt = 0;
       st.suppressDone = true;
@@ -386,26 +431,31 @@ function retireExpired(now = Date.now(), stateMap = states) {
   }
 }
 
-function buildDesiredBubbles(now = Date.now(), stateMap = states, maxBubbles = config.maxBubbles) {
+function buildDesiredBubbles(now = Date.now(), stateMap = states, maxBubbles = config.maxBubbles, options = config) {
+  const doneRetireMs = getDoneRetireMs(options);
+  const showDone = shouldShowDone(options);
   const active = [...stateMap.values()]
     .filter((s) => ['working', 'waiting', 'error', 'done'].includes(s.status))
-    .filter((s) => !['done', 'error'].includes(s.status) || (s.doneAt > 0 && now - s.doneAt < DONE_RETIRE_MS))
+    .filter((s) => s.status !== 'done' || showDone)
+    .filter((s) => !['done', 'error'].includes(s.status) || (s.doneAt > 0 && now - s.doneAt < doneRetireMs))
     .sort((a, b) => (STATUS_RANK[a.status] - STATUS_RANK[b.status]) || (b.eventAt || 0) - (a.eventAt || 0));
 
   const desired = new Map();
   if (active.length <= maxBubbles) {
     for (const st of active.slice(0, maxBubbles)) {
-      desired.set(`t3:${st.id.slice(0, 8)}`, { st, status: st.status, text: st.title, session: `t3:${st.id.slice(0, 8)}` });
+      const session = sessionKeyForState(st);
+      desired.set(session, { st, status: st.status, text: st.title, session });
     }
   } else {
     for (const st of active.slice(0, maxBubbles - 1)) {
-      desired.set(`t3:${st.id.slice(0, 8)}`, { st, status: st.status, text: st.title, session: `t3:${st.id.slice(0, 8)}` });
+      const session = sessionKeyForState(st);
+      desired.set(session, { st, status: st.status, text: st.title, session });
     }
     const top = active[0];
     desired.set('t3:merged', {
-      st: { id: 'merged', provider: 'T3' },
+      st: { id: 'merged', provider: 'Multi-Agent', session: 't3:merged' },
       status: top.status,
-      text: `T3 · ${active.length} 个线程进行中`,
+      text: `${active.length} 个会话进行中`,
       session: 't3:merged',
     });
   }
@@ -446,13 +496,16 @@ async function snapshot() {
   }
 }
 
-function handleEvent(name, ev, stateMap = states, now = Date.now()) {
+function handleEvent(name, ev, stateMap = states, now = Date.now(), options = config) {
   const d = ev?.data || {};
   const threadId = d.threadId;
   if (!threadId) return;
   const eventTs = Date.parse(ev?.timestamp || d.occurredAt || '');
   if (Number.isFinite(eventTs) && eventTs < BRIDGE_START - 2000) return;
+  const showDone = shouldShowDone(options);
   const st = upsertState(threadId, {
+    sourceKind: 't3',
+    session: `t3:${threadId.slice(0, 8)}`,
     title: (stateMap.get(threadId)?.title || 'T3 thread').slice(0, 48),
     lastSeenAt: now,
   }, stateMap);
@@ -464,14 +517,23 @@ function handleEvent(name, ev, stateMap = states, now = Date.now()) {
     const outcome = String(d.outcome || '').toLowerCase();
     st.suppressDone = false;
     st.finishedRunId = null;
-    st.status = outcome === 'completed' ? 'done' : outcome === 'failed' ? 'error' : 'idle';
-    st.doneAt = (st.status === 'done' || st.status === 'error') ? now : 0;
-    if (st.status === 'idle') st.suppressDone = true;
-    if (evRunId) {
-      st.latestRunId = evRunId;
-      st.pendingRunIdSync = false;
+    if (outcome === 'completed' && !showDone) {
+      st.status = 'idle';
+      st.doneAt = 0;
+      st.suppressDone = true;
+      st.finishedRunId = evRunId || null;
+      st.pendingRunIdSync = !evRunId;
+      if (evRunId) st.latestRunId = evRunId;
     } else {
-      st.pendingRunIdSync = true;
+      st.status = outcome === 'completed' ? 'done' : outcome === 'failed' ? 'error' : 'idle';
+      st.doneAt = (st.status === 'done' || st.status === 'error') ? now : 0;
+      if (st.status === 'idle') st.suppressDone = true;
+      if (evRunId) {
+        st.latestRunId = evRunId;
+        st.pendingRunIdSync = false;
+      } else {
+        st.pendingRunIdSync = true;
+      }
     }
   } else if (name === 'thread.needs_input') {
     st.suppressDone = false;
@@ -486,11 +548,191 @@ function handleEvent(name, ev, stateMap = states, now = Date.now()) {
   } else if (name === 'pr.watch_wake') {
     st.suppressDone = false;
     st.finishedRunId = null;
-    st.status = d.watchEnded ? 'done' : 'working';
-    st.doneAt = st.status === 'done' ? now : 0;
+    if (d.watchEnded && !showDone) {
+      st.status = 'idle';
+      st.doneAt = 0;
+      st.suppressDone = true;
+    } else {
+      st.status = d.watchEnded ? 'done' : 'working';
+      st.doneAt = st.status === 'done' ? now : 0;
+    }
   }
   st.eventAt = now;
   lastT3AliveAt = now;
+}
+
+function resolveCherryLatestLogFile(logDir = CHERRY_LOG_DIR) {
+  try {
+    if (!fs.existsSync(logDir)) return null;
+    let bestPath = null;
+    let bestMtime = -1;
+    for (const entry of fs.readdirSync(logDir)) {
+      if (!/^app\..+\.log$/i.test(entry)) continue;
+      const full = path.join(logDir, entry);
+      const stat = fs.statSync(full);
+      if (stat.isFile() && stat.mtimeMs > bestMtime) {
+        bestMtime = stat.mtimeMs;
+        bestPath = full;
+      }
+    }
+    return bestPath;
+  } catch {
+    return null;
+  }
+}
+
+function applyCherryLogLine(rawLine, now = Date.now(), stateMap = states, ctx = cherryCtx, options = config) {
+  const line = String(rawLine || '').trim();
+  if (!line.startsWith('{') || !line.endsWith('}')) return false;
+  let obj;
+  try {
+    obj = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  if (!obj || typeof obj !== 'object') return false;
+
+  const msg = String(obj.message || '');
+  const mod = String(obj.module || '');
+  const level = String(obj.level || '').toLowerCase();
+  const key = 'cherry:studio';
+  const showDone = shouldShowDone(options);
+
+  if (msg === 'Starting streaming message') {
+    const model = String(obj.modelId || ctx.lastModel || '').trim();
+    if (model) ctx.lastModel = model;
+    ctx.active = true;
+    ctx.lastActivityAt = now;
+    upsertState(key, {
+      sourceKind: 'cherry',
+      session: key,
+      provider: 'Cherry Studio',
+      title: model ? `Cherry · ${model}`.slice(0, 48) : 'Cherry Studio 对话中',
+      status: 'working',
+      doneAt: 0,
+      suppressDone: false,
+      finishedRunId: null,
+      latestRunId: `cherry:${now}`,
+      eventAt: now,
+      lastSeenAt: now,
+    }, stateMap);
+    return true;
+  }
+
+  if (msg === 'streamText started') {
+    const model = String(obj.modelId || ctx.lastModel || '').trim();
+    if (model) ctx.lastModel = model;
+    ctx.active = true;
+    ctx.lastActivityAt = now;
+    upsertState(key, {
+      sourceKind: 'cherry',
+      session: key,
+      provider: 'Cherry Studio',
+      title: model ? `Cherry · ${model}`.slice(0, 48) : 'Cherry Studio 对话中',
+      status: 'working',
+      doneAt: 0,
+      suppressDone: false,
+      finishedRunId: null,
+      latestRunId: obj.chatId ? String(obj.chatId) : `cherry:${now}`,
+      eventAt: now,
+      lastSeenAt: now,
+    }, stateMap);
+    return true;
+  }
+
+  if (msg === 'Message completed') {
+    const model = String(obj.modelId || ctx.lastModel || '').trim();
+    if (model) ctx.lastModel = model;
+    ctx.active = false;
+    ctx.lastActivityAt = now;
+    upsertState(key, {
+      sourceKind: 'cherry',
+      session: key,
+      provider: 'Cherry Studio',
+      title: model ? `Cherry · ${model}`.slice(0, 48) : 'Cherry Studio 对话完成',
+      status: showDone ? 'done' : 'idle',
+      doneAt: showDone ? now : 0,
+      suppressDone: !showDone,
+      eventAt: now,
+      lastSeenAt: now,
+    }, stateMap);
+    return true;
+  }
+
+  const isHttpError = msg === 'API request completed' && Number(obj.statusCode) >= 400;
+  const isStreamError = level === 'error' && /^(AiService|ProxyStreamService|GatewayRequest|ApiGateway)$/i.test(mod) && ctx.active;
+  if (isHttpError || isStreamError) {
+    ctx.active = false;
+    ctx.lastActivityAt = now;
+    upsertState(key, {
+      sourceKind: 'cherry',
+      session: key,
+      provider: 'Cherry Studio',
+      title: ctx.lastModel ? `Cherry · ${ctx.lastModel} 异常`.slice(0, 48) : 'Cherry Studio 请求异常',
+      status: 'error',
+      doneAt: now,
+      suppressDone: false,
+      eventAt: now,
+      lastSeenAt: now,
+    }, stateMap);
+    return true;
+  }
+
+  return false;
+}
+
+function retireStaleCherry(now = Date.now(), stateMap = states, ctx = cherryCtx) {
+  const st = stateMap.get('cherry:studio');
+  if (!st || st.status !== 'working') return;
+  if (ctx.lastActivityAt > 0 && now - ctx.lastActivityAt > CHERRY_STALE_MS) {
+    st.status = 'idle';
+    st.doneAt = 0;
+    st.suppressDone = true;
+    ctx.active = false;
+  }
+}
+
+async function pollCherryLogs(logDir = CHERRY_LOG_DIR, stateMap = states, ctx = cherryCtx, options = config) {
+  if (options?.cherryStudio === false) return;
+  const latest = resolveCherryLatestLogFile(logDir);
+  if (!latest) return;
+
+  try {
+    const stat = fs.statSync(latest);
+    if (ctx.filePath !== latest) {
+      ctx.filePath = latest;
+      ctx.offset = stat.size;
+      ctx.partial = '';
+      return;
+    }
+    if (stat.size < ctx.offset) {
+      ctx.offset = 0;
+      ctx.partial = '';
+    }
+    if (stat.size <= ctx.offset) return;
+
+    const delta = stat.size - ctx.offset;
+    const buf = Buffer.allocUnsafe(delta);
+    const fd = fs.openSync(latest, 'r');
+    try {
+      const bytesRead = fs.readSync(fd, buf, 0, delta, ctx.offset);
+      ctx.offset += bytesRead;
+      const chunk = ctx.partial + buf.subarray(0, bytesRead).toString('utf8');
+      const lines = chunk.split(/\r?\n/);
+      ctx.partial = lines.pop() ?? '';
+      const now = Date.now();
+      for (const line of lines) {
+        applyCherryLogLine(line, now, stateMap, ctx, options);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (err) {
+    if (Date.now() - lastPollErrorAt > 30_000) {
+      lastPollErrorAt = Date.now();
+      log(`cherry log poll failed: ${err.message}`);
+    }
+  }
 }
 
 async function sendKurocat(payload) {
@@ -515,7 +757,7 @@ async function sendKurocat(payload) {
   }
 }
 
-function petPayload(st, status, text, session = `t3:${st.id.slice(0, 8)}`) {
+function petPayload(st, status, text, session = sessionKeyForState(st)) {
   return {
     kind: 'status',
     status,
@@ -524,14 +766,14 @@ function petPayload(st, status, text, session = `t3:${st.id.slice(0, 8)}`) {
     text,
     autoType: Boolean(config.autoType) && status === 'working',
     sound: Boolean(config.sound) && (status === 'waiting' || status === 'done' || status === 'error'),
-    ttlMs: status === 'waiting' ? 600_000 : status === 'done' ? 15_000 : status === 'error' ? 18_000 : 35_000,
+    ttlMs: status === 'waiting' ? 600_000 : status === 'done' ? Math.max(getDoneRetireMs() + 3000, 15_000) : status === 'error' ? 18_000 : 35_000,
     ts: Date.now(),
   };
 }
 
-async function flush(now = Date.now(), stateMap = states, visibleMap = visible, sender = sendKurocat) {
-  const desired = buildDesiredBubbles(now, stateMap, config.maxBubbles);
-  retireExpired(now, stateMap);
+async function flush(now = Date.now(), stateMap = states, visibleMap = visible, sender = sendKurocat, options = config) {
+  const desired = buildDesiredBubbles(now, stateMap, options?.maxBubbles ?? config.maxBubbles, options);
+  retireExpired(now, stateMap, options);
 
   for (const [session, v] of visibleMap) {
     if (!desired.has(session)) {
@@ -555,37 +797,83 @@ async function flush(now = Date.now(), stateMap = states, visibleMap = visible, 
 }
 
 async function tick() {
-  // If T3 has been unreachable for a while, clear bubbles so the pet does not lie.
-  if (Date.now() - lastT3AliveAt > 20_000) {
-    for (const [session, v] of visible) {
-      await sendKurocat({
-        kind: 'status', status: 'idle', source: v.provider || 'T3', session,
-        text: '', autoType: false, sound: false, ttlMs: 3000, ts: Date.now(),
-      });
+  const now = Date.now();
+  retireStaleCherry(now, states, cherryCtx);
+  // If T3 has been unreachable for a while, clear only T3 bubbles so Cherry Studio or other sources stay live.
+  if (now - lastT3AliveAt > 20_000) {
+    for (const [id, st] of states) {
+      if (!st.sourceKind || st.sourceKind === 't3') {
+        st.status = 'idle';
+        st.doneAt = 0;
+        st.suppressDone = true;
+      }
     }
-    visible.clear();
+    for (const [session, v] of [...visible.entries()]) {
+      if (session.startsWith('t3:')) {
+        await sendKurocat({
+          kind: 'status', status: 'idle', source: v.provider || 'T3', session,
+          text: '', autoType: false, sound: false, ttlMs: 3000, ts: Date.now(),
+        });
+        visible.delete(session);
+      }
+    }
   }
-  await flush();
+  await flush(now);
+}
+
+function acquireInstanceLock(port = Number(config.lockPort || 27429)) {
+  if (!Number.isFinite(port) || port <= 0) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', (err) => {
+      if (err && err.code === 'EADDRINUSE') {
+        resolve(false);
+        return;
+      }
+      log(`lock warning: ${err.message}`);
+      resolve(null);
+    });
+    server.listen(port, '127.0.0.1', () => {
+      resolve(server);
+    });
+  });
 }
 
 async function main() {
+  const locked = await acquireInstanceLock();
+  if (locked === false) {
+    log(`another bridge instance already holds 127.0.0.1:${config.lockPort}, exiting cleanly`);
+    process.exit(0);
+  }
+  lockServer = locked;
+
   log('bridge starting');
-  log(`home=${HOME} t3=${T3_HOME} appdata=${APP_DATA}`);
+  log(`home=${HOME} t3=${T3_HOME} appdata=${APP_DATA} cherryLogDir=${CHERRY_LOG_DIR}`);
   loadOrigin();
   log(`origin=${origin}`);
   await issueToken();
   log(`token=${token ? 'ok' : 'none'}`);
   await snapshot();
+  await pollCherryLogs();
   log('snapshot done');
   await tick();
   log('tick done');
 
   setInterval(() => { pollOnce().catch(() => {}); }, config.pollMs);
   setInterval(() => { snapshot().catch(() => {}); }, config.snapshotMs);
+  if (config.cherryStudio !== false) {
+    setInterval(() => { pollCherryLogs().catch(() => {}); }, 1000);
+  }
   setInterval(() => { tick().catch(() => {}); }, 1000);
 
-  process.on('SIGINT', () => { log('bridge stopping'); process.exit(0); });
-  process.on('SIGTERM', () => { log('bridge stopping'); process.exit(0); });
+  const shutdown = () => {
+    log('bridge stopping');
+    try { lockServer?.close(); } catch {}
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 const isEntry = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
@@ -597,14 +885,19 @@ if (isEntry) {
 }
 
 export {
+  CHERRY_STALE_MS,
   DONE_RETIRE_MS,
   STALE_IDLE_PRUNE_MS,
+  acquireInstanceLock,
+  applyCherryLogLine,
   applySnapshotThreads,
   buildDesiredBubbles,
   flush,
   handleEvent,
   petPayload,
+  pollCherryLogs,
   retireExpired,
+  retireStaleCherry,
   statusFromSnapshot,
   upsertState,
 };

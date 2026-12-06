@@ -37,7 +37,7 @@ python "<skill_dir>/scripts/pack_sprites.py" --check-env
    - 若用户本机尚未检测到 KuroCat：
      立刻用通俗大白话告诉他先去下载定制版软件（无需编译，下载打开即用）：
      - 发布主页（含最新安装包与技能说明）：`https://github.com/duzhilei951/kurocat-ip/releases/latest`
-     - Windows 免安装单文件直链：`https://github.com/duzhilei951/kurocat-ip/releases/download/v5.1.9-ip.1/KuroCat.exe`
+     - Windows 免安装单文件直链：`https://github.com/duzhilei951/kurocat-ip/releases/latest/download/KuroCat.exe`
      - 并贴心说明：**「你可以顺手点击下载并打开 `KuroCat.exe`（基于开源 MIT 项目 `qianyiai/KuroCat` 衍生，支持随时在菜单开关 MCP，安全免费）；与此同时，把你的照片、想法或素材发给我，我先同步帮你把形象包做好！」**
    - 若已检测到软件正在运行：直接告知「已检测到桌宠就绪，待会儿做好可以直接帮你换上去！」
 2. **检查依赖（`depsOk`）**：
@@ -108,9 +108,12 @@ python "<skill_dir>/scripts/pack_sprites.py" --id "<auto_id>" --name "<角色名
 
 ```bash
 python "<skill_dir>/scripts/pack_sprites.py" ... --install --activate
+# 如需同时导出可分享给朋友一键导入的 .kcat 包：
+# python "<skill_dir>/scripts/pack_sprites.py" ... --install --activate --export-kcat "<work_dir>/<auto_id>.kcat"
 ```
 
 - 脚本会自动写入本机 KuroCat 目录（Windows 为 `%APPDATA%\kuro-cat-pet\sprites\<id>\`，macOS 为 `~/Library/Application Support/kuro-cat-pet/sprites/<id>/`，Linux 为 `~/.config/kuro-cat-pet/sprites/<id>/`）。
+- 如用户想分享自己做好的形象给别人，可直接导出 `.kcat` 包（也可在桌宠「角色外观 → 导出分享包」一键导出），别人只需在桌宠「角色外观 → 导入 .kcat」中选择该文件即可秒切上桌。
 - **如果本机已开启 MCP**（默认开启）：脚本返回 `status: "reloaded"`，桌面软件**不重启直接热切换**成新形象！
 - **如果用户手动关闭了 MCP 开关，或暂未运行桌宠**：脚本返回 `status: "installed_manual_switch"` 且文件已就绪——此时只需温柔提醒用户：**「形象包已经放到位啦！打开（或右键点击）桌宠的设置菜单，直接点选你的新形象卡片就能立刻上桌，全程不用重启也不用编译！」**
 

@@ -4,10 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
-const OFFICIAL_API_LATEST: &str = "https://kurocat.org/releases/latest.json";
-const QIANYI_API_LATEST: &str = "https://qianyi.one/kurocat/releases/latest.json";
-const REPO_API_LATEST: &str = "https://api.github.com/repos/qianyiai/KuroCat/releases/latest";
-const REPO_RELEASES_PAGE: &str = "https://github.com/qianyiai/KuroCat/releases/latest";
+const REPO_API_LATEST: &str = "https://api.github.com/repos/duzhilei951/kurocat-ip/releases/latest";
+const REPO_RELEASES_PAGE: &str = "https://github.com/duzhilei951/kurocat-ip/releases/latest";
+#[cfg(test)]
+const OFFICIAL_API_LATEST: &str = REPO_API_LATEST;
 const FIRST_RUN_MARKER_FILE: &str = ".first-run-pending";
 
 const BG_UPDATE_INITIAL_DELAY_SECS: u64 = 8;
@@ -17,8 +17,8 @@ const BG_UPDATE_SLEEP_STEP_SECS: u64 = 60;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// 自定义 IP 构建：禁用上游自动更新，避免官方新版覆盖本构建。
-const CUSTOM_IP_BUILD: bool = true;
+/// 开启指向 duzhilei951/kurocat-ip 的专属自动更新通道（禁用上游 qianyiai/KuroCat 镜像，避免被旧上游版本覆盖）。
+const CUSTOM_IP_BUILD: bool = false;
 
 static LATEST_UPDATE_CACHE: OnceLock<Mutex<Option<UpdateInfo>>> = OnceLock::new();
 static PENDING_FIRST_RUN: AtomicBool = AtomicBool::new(false);
@@ -56,6 +56,7 @@ fn user_agent_value() -> String {
     format!("KuroCat/{} ({})", CURRENT_VERSION, std::env::consts::OS)
 }
 
+#[allow(dead_code)]
 fn build_mirror_latest_url(base_url: &str, is_first_run: bool) -> String {
     if is_first_run {
         format!("{}?first=1", base_url)
@@ -128,8 +129,22 @@ pub fn parse_semver(raw: &str) -> (u64, u64, u64) {
     (major, minor, patch)
 }
 
+fn parse_version_tuple(raw: &str) -> (u64, u64, u64, u64) {
+    let clean = raw.trim().trim_start_matches(['v', 'V']);
+    let (major, minor, patch) = parse_semver(clean);
+    let ip_rev = clean
+        .split_once("-ip.")
+        .and_then(|(_, rest)| {
+            rest.split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|n| n.parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    (major, minor, patch, ip_rev)
+}
+
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
-    parse_semver(latest) > parse_semver(current)
+    parse_version_tuple(latest) > parse_version_tuple(current)
 }
 
 fn extract_sha256(digest: &Option<String>) -> Option<String> {
@@ -218,6 +233,11 @@ fn select_asset<'a>(assets: &'a [GhAsset], install_kind: &str) -> Option<&'a GhA
                 assets
                     .iter()
                     .find(|a| a.name.to_ascii_lowercase().ends_with("-windows-x64.exe"))
+            })
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.eq_ignore_ascii_case("KuroCat.exe"))
             })
             .or_else(|| {
                 assets
@@ -712,30 +732,16 @@ fn fetch_json_from_url(url: &str, accept: Option<&str>, timeout_ms: i32) -> Resu
 
 #[cfg(windows)]
 fn fetch_latest_release_json() -> Result<String, String> {
-    // Primary: official kurocat.org CDN mirror (zero GitHub API rate limit, fresh no-cache check)
-    let is_first = has_pending_first_run();
-    let hdrs = if is_first {
-        Some("Accept: application/json\r\nCache-Control: no-cache\r\nX-KuroCat-First-Run: 1\r\n")
-    } else {
-        Some("Accept: application/json\r\nCache-Control: no-cache\r\n")
-    };
-    for url in [OFFICIAL_API_LATEST, QIANYI_API_LATEST] {
-        let req_url = build_mirror_latest_url(url, is_first);
-        if let Ok(text) = fetch_json_from_url(&req_url, hdrs, 8_000) {
-            if serde_json::from_str::<GhRelease>(&text).is_ok() {
-                if is_first {
-                    consume_first_run_flag();
-                }
-                return Ok(text);
-            }
-        }
-    }
-    // Fallback: official GitHub Releases API
-    fetch_json_from_url(
+    // 仅从本仓库（duzhilei951/kurocat-ip）GitHub Releases 拉取更新，严禁回源上游旧仓库。
+    let text = fetch_json_from_url(
         REPO_API_LATEST,
-        Some("Accept: application/vnd.github+json\r\n"),
+        Some("Accept: application/vnd.github+json\r\nCache-Control: no-cache\r\n"),
         20_000,
-    )
+    )?;
+    if has_pending_first_run() {
+        consume_first_run_flag();
+    }
+    Ok(text)
 }
 
 #[cfg(not(windows))]
@@ -794,21 +800,18 @@ fn fetch_json_from_url(
 
 #[cfg(not(windows))]
 fn fetch_latest_release_json() -> Result<String, String> {
-    // Primary: official kurocat.org CDN mirror (zero GitHub API rate limit, fresh no-cache check)
-    let is_first = has_pending_first_run();
-    for url in [OFFICIAL_API_LATEST, QIANYI_API_LATEST] {
-        let req_url = build_mirror_latest_url(url, is_first);
-        if let Ok(text) = fetch_json_from_url(&req_url, "Accept: application/json", "5", "9", is_first) {
-            if serde_json::from_str::<GhRelease>(&text).is_ok() {
-                if is_first {
-                    consume_first_run_flag();
-                }
-                return Ok(text);
-            }
-        }
+    // 仅从本仓库（duzhilei951/kurocat-ip）GitHub Releases 拉取更新，严禁回源上游旧仓库。
+    let text = fetch_json_from_url(
+        REPO_API_LATEST,
+        "Accept: application/vnd.github+json",
+        "10",
+        "20",
+        false,
+    )?;
+    if has_pending_first_run() {
+        consume_first_run_flag();
     }
-    // Fallback: official GitHub Releases API
-    fetch_json_from_url(REPO_API_LATEST, "Accept: application/vnd.github+json", "10", "20", false)
+    Ok(text)
 }
 
 pub fn check_latest_update() -> Result<UpdateInfo, String> {
@@ -1365,6 +1368,8 @@ mod tests {
         assert!(is_newer_version("4.4.0", "4.3.0"));
         assert!(is_newer_version("v4.10.0", "4.4.0"));
         assert!(is_newer_version("5.0.0", "4.9.9"));
+        assert!(is_newer_version("v5.2.0", "5.1.9-ip.2"));
+        assert!(is_newer_version("v5.2.0-ip.2", "5.2.0-ip.1"));
         assert!(!is_newer_version("4.4.0", "4.4.0"));
         assert!(!is_newer_version("v4.3.9", "4.4.0"));
     }
@@ -1519,11 +1524,11 @@ mod tests {
     #[test]
     fn http_url_parser_handles_github_endpoints() {
         let (https, host, port, path) =
-            parse_http_url("https://api.github.com/repos/qianyiai/KuroCat/releases/latest").unwrap();
+            parse_http_url("https://api.github.com/repos/duzhilei951/kurocat-ip/releases/latest").unwrap();
         assert!(https);
         assert_eq!(host, "api.github.com");
         assert_eq!(port, 443);
-        assert_eq!(path, "/repos/qianyiai/KuroCat/releases/latest");
+        assert_eq!(path, "/repos/duzhilei951/kurocat-ip/releases/latest");
 
         let (https2, host2, port2, path2) =
             parse_http_url("http://127.0.0.1:8080/dl?v=1").unwrap();

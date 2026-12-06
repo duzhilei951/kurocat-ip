@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import test from 'node:test';
 import {
+  CHERRY_STALE_MS,
   DONE_RETIRE_MS,
   STALE_IDLE_PRUNE_MS,
+  acquireInstanceLock,
+  applyCherryLogLine,
   applySnapshotThreads,
   buildDesiredBubbles,
   flush,
   handleEvent,
+  retireStaleCherry,
 } from '../bridge/bridge.mjs';
 
 test('t3 bridge: completed thread retires after 12s and never resurrects on subsequent snapshots', async () => {
@@ -229,13 +234,13 @@ test('t3 bridge: merged summary updates text when active count changes and prune
 
   applySnapshotThreads(makeThreads(5), t, states);
   await flush(t, states, visible, sender);
-  assert.equal(visible.get('t3:merged')?.text, 'T3 · 5 个线程进行中');
+  assert.equal(visible.get('t3:merged')?.text, '5 个会话进行中');
 
   t += 2_000;
   applySnapshotThreads(makeThreads(6), t, states);
   await flush(t, states, visible, sender);
-  assert.equal(visible.get('t3:merged')?.text, 'T3 · 6 个线程进行中');
-  assert.ok(sent.some((p) => p.session === 't3:merged' && p.text === 'T3 · 6 个线程进行中'));
+  assert.equal(visible.get('t3:merged')?.text, '6 个会话进行中');
+  assert.ok(sent.some((p) => p.session === 't3:merged' && p.text === '6 个会话进行中'));
 
   // Drop all threads from snapshot; after STALE_IDLE_PRUNE_MS they are removed from states.
   t += 2_000;
@@ -244,4 +249,122 @@ test('t3 bridge: merged summary updates text when active count changes and prune
   t += STALE_IDLE_PRUNE_MS + 1_000;
   applySnapshotThreads([], t, states);
   assert.equal(states.size, 0);
+});
+
+test('t3 bridge: showDone=false suppresses done bubble and respects custom doneDisplayMs', async () => {
+  const states = new Map();
+  const visible = new Map();
+  const sent = [];
+  const sender = async (payload) => {
+    sent.push(payload);
+    return true;
+  };
+  const opts = { maxBubbles: 4, showDone: false, doneDisplayMs: 3000 };
+
+  let t = 5_000_000;
+  applySnapshotThreads(
+    [{ threadId: 'dddd4444-0000', title: 'Quiet Done', status: 'running', settled: false, latestRunId: 'run:1' }],
+    t,
+    states,
+    opts,
+  );
+  await flush(t, states, visible, sender, opts);
+  assert.equal(sent.at(-1)?.status, 'working');
+
+  t += 2_000;
+  applySnapshotThreads(
+    [{ threadId: 'dddd4444-0000', title: 'Quiet Done', status: 'completed', settled: false, latestRunId: 'run:1' }],
+    t,
+    states,
+    opts,
+  );
+  await flush(t, states, visible, sender, opts);
+  assert.equal(sent.at(-1)?.status, 'idle');
+  assert.equal(sent.filter((p) => p.status === 'done').length, 0);
+
+  // Error bubbles still alert and retire after custom doneDisplayMs (3000ms).
+  applySnapshotThreads(
+    [{ threadId: 'dddd4444-0000', title: 'Quiet Done', status: 'failed', settled: false, latestRunId: 'run:2' }],
+    t,
+    states,
+    opts,
+  );
+  await flush(t, states, visible, sender, opts);
+  assert.equal(sent.at(-1)?.status, 'error');
+
+  t += 3000;
+  await flush(t, states, visible, sender, opts);
+  assert.equal(sent.at(-1)?.status, 'idle');
+});
+
+test('cherry studio log adapter: parses streaming lifecycle, errors, and stale watchdog cleanly', async () => {
+  const states = new Map();
+  const visible = new Map();
+  const sent = [];
+  const sender = async (payload) => {
+    sent.push(payload);
+    return true;
+  };
+  const ctx = { active: false, lastModel: '', lastActivityAt: 0 };
+  const opts = { maxBubbles: 4, showDone: true, doneDisplayMs: 5000 };
+
+  let t = 6_000_000;
+  applyCherryLogLine(
+    JSON.stringify({ message: 'Starting streaming message', modelId: 'deepseek-v4.1-flash', module: 'GatewayRequest' }),
+    t,
+    states,
+    ctx,
+    opts,
+  );
+  applyCherryLogLine(
+    JSON.stringify({ chatId: 'gateway-1234', message: 'streamText started', module: 'AiService' }),
+    t + 100,
+    states,
+    ctx,
+    opts,
+  );
+  await flush(t + 100, states, visible, sender, opts);
+  assert.equal(sent.at(-1)?.session, 'cherry:studio');
+  assert.equal(sent.at(-1)?.source, 'Cherry Studio');
+  assert.equal(sent.at(-1)?.status, 'working');
+  assert.equal(sent.at(-1)?.text, 'Cherry · deepseek-v4.1-flash');
+
+  // Completion emits done, then retires after doneDisplayMs.
+  applyCherryLogLine(
+    JSON.stringify({ message: 'Message completed', modelId: 'deepseek-v4.1-flash', module: 'ProxyStreamService' }),
+    t + 2000,
+    states,
+    ctx,
+    opts,
+  );
+  await flush(t + 2000, states, visible, sender, opts);
+  assert.equal(sent.at(-1)?.status, 'done');
+
+  await flush(t + 7000, states, visible, sender, opts);
+  assert.equal(sent.at(-1)?.status, 'idle');
+  assert.equal(visible.size, 0);
+
+  // Stale stream retires automatically after CHERRY_STALE_MS.
+  applyCherryLogLine(
+    JSON.stringify({ chatId: 'gateway-9999', message: 'streamText started', module: 'AiService' }),
+    t + 10_000,
+    states,
+    ctx,
+    opts,
+  );
+  retireStaleCherry(t + 10_000 + CHERRY_STALE_MS + 1, states, ctx);
+  assert.equal(states.get('cherry:studio')?.status, 'idle');
+});
+
+test('bridge instance lock prevents duplicate listener on same port', async () => {
+  const probe = net.createServer();
+  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const freePort = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+
+  const first = await acquireInstanceLock(freePort);
+  assert.ok(first);
+  const second = await acquireInstanceLock(freePort);
+  assert.equal(second, false);
+  await new Promise((resolve) => first.close(resolve));
 });

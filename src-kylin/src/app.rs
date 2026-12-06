@@ -2716,6 +2716,100 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
         "get_pause_hotkey_status" => json_ok(json!(input_hook::pause_hotkey_status())),
         "get_mcp_config" => json_ok(json!(get_mcp_config())),
         "get_agent_hooks_config" => json_ok(json!(get_agent_hooks_config(app))),
+        "scan_agent_integrations" => {
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| "/usr/bin/KuroCat".to_string());
+            json_ok(json!(crate::companion_hooks::scan_agent_integrations(&exe)))
+        }
+        "install_agent_integration" => {
+            let client_id = args
+                .get("clientId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let port = {
+                let s = state.settings.lock().unwrap();
+                if s.mcp_port == 0 { 27420 } else { s.mcp_port }
+            };
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| "/usr/bin/KuroCat".to_string());
+            match crate::companion_hooks::install_agent_integration(&client_id, &exe, port) {
+                Ok(res) => json_ok(json!(res)),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "uninstall_agent_integration" => {
+            let client_id = args
+                .get("clientId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| "/usr/bin/KuroCat".to_string());
+            match crate::companion_hooks::uninstall_agent_integration(&client_id, &exe) {
+                Ok(res) => json_ok(json!(res)),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "export_sprite_pack" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            match crate::cats::read_sprite_pack_bundle(&id) {
+                Ok(bundle) => json_ok(json!(bundle)),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "import_sprite_pack" => {
+            let files_val = args.get("files").cloned().unwrap_or(Value::Null);
+            match serde_json::from_value::<Vec<crate::cats::SpritePackBundleFile>>(files_val) {
+                Ok(files) => match crate::cats::install_sprite_pack_files(files) {
+                    Ok(id) => {
+                        let mut patch = state.settings.lock().unwrap().clone();
+                        patch.cat_breed = id.clone();
+                        let _ = try_save_settings(&patch);
+                        reload_and_emit_all(app);
+                        json_ok(json!(id))
+                    }
+                    Err(e) => IpcReply::Error(e),
+                },
+                Err(e) => IpcReply::Error(format!("角色包文件列表解析失败: {e}")),
+            }
+        }
+        "save_kcat_file" => {
+            let file_name = args
+                .get("fileName")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let base64_data = args
+                .get("base64Data")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            match crate::cats::save_export_file_to_downloads(file_name, base64_data) {
+                Ok(path) => json_ok(json!(path)),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "reveal_path" => {
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let target = std::path::Path::new(path);
+            if !target.exists() {
+                return IpcReply::Error("文件不存在".to_string());
+            }
+            let dir = target.parent().unwrap_or(target);
+            match std::process::Command::new("xdg-open").arg(dir).spawn() {
+                Ok(_) => json_ok(Value::Null),
+                Err(e) => IpcReply::Error(format!("打开目录失败: {e}")),
+            }
+        }
         "get_obs_url" => {
             let port = state.settings.lock().unwrap().obs_port;
             json_ok(json!(obs::obs_url(port)))

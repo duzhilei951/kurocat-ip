@@ -18,6 +18,7 @@ import shutil
 import sys
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -39,7 +40,7 @@ TARGET_H = 556
 RESERVED_IDS = {"black", "ragdoll", "dafeiyu", "xiaoxiyue", "xiaonuangyang"}
 EXPR_KEYS = ("idle", "blink", "shy", "happy", "cross")
 RELEASE_PAGE_URL = "https://github.com/duzhilei951/kurocat-ip/releases/latest"
-WINDOWS_EXE_URL = "https://github.com/duzhilei951/kurocat-ip/releases/download/v5.1.9-ip.1/KuroCat.exe"
+WINDOWS_EXE_URL = "https://github.com/duzhilei951/kurocat-ip/releases/latest/download/KuroCat.exe"
 
 
 def sanitize_id(raw: str) -> str:
@@ -578,6 +579,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--preview-sheet", action="store_true", help="Write preview_sheet.png with anchor crosshairs")
     p.add_argument("--install", action="store_true", help="Copy finished pack to local KuroCat sprites/<id>/")
     p.add_argument("--sprites-dir", help="Override KuroCat sprites root directory when using --install")
+    p.add_argument("--export-kcat", help="Optional output path to export a shareable .kcat package (e.g. out/my-avatar.kcat)")
     p.add_argument("--activate", action="store_true", help="Call local KuroCat MCP reload_sprite_packs + activate")
     p.add_argument("--mcp-port", type=int, default=27420, help="KuroCat MCP HTTP port (default: 27420)")
     return p.parse_args(argv)
@@ -673,6 +675,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "detail": str(exc),
             }
 
+    kcat_path = None
+    if args.export_kcat:
+        kcat_path = Path(args.export_kcat).expanduser().resolve()
+        if kcat_path.suffix.lower() != ".kcat":
+            kcat_path = kcat_path.with_suffix(".kcat")
+        kcat_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(kcat_path, "w", compression=zipfile.ZIP_STORED) as zf:
+            for fname in ["manifest.json"] + [f"{k}.webp" for k in saved_frames]:
+                zf.write(out_dir / fname, arcname=fname)
+
     summary = {
         "id": args.id,
         "name": args.name,
@@ -681,6 +693,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "manifestPath": str(manifest_path),
         "previewSheetPath": str(preview_path) if preview_path else None,
         "installedDir": str(installed_dir) if installed_dir else None,
+        "kcatPath": str(kcat_path) if kcat_path else None,
         "mcpResult": mcp_result,
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))

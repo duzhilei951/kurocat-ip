@@ -6,6 +6,12 @@ import { listen } from '@tauri-apps/api/event';
 import { DEFAULT_TAIL_KEY_IDS, type KeyboardOrientation, type TailKeyMode } from './tailKeyTypes';
 import { DEFAULT_BUILTIN_CATS, type CatSkinConfig } from './catSkins';
 import {
+  base64ToBytes,
+  buildKcatArchive,
+  bytesToBase64,
+  parseKcatArchive,
+} from './kcatArchive';
+import {
   isNameTagMaterial,
   resolveCatNameTagEntry,
   sanitizeTagName,
@@ -257,7 +263,7 @@ let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
 let volumeSliderDragging = false;
-let currentAppVersion = '5.1.7';
+let currentAppVersion = '5.2.0';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -278,6 +284,31 @@ let recordingPauseHotkey = false;
 let nameTagComposing = false;
 let nameTagDebounceTimer: number | null = null;
 let lastSyncedTagBreed = '';
+
+interface AgentIntegrationStatus {
+  id: string;
+  name: string;
+  category: string;
+  detected: boolean;
+  status: string;
+  canInstall: boolean;
+  canUninstall: boolean;
+  targetPath: string;
+  detail: string;
+}
+
+interface SpritePackBundle {
+  id: string;
+  name: string;
+  fileName: string;
+  files: { name: string; base64: string }[];
+}
+
+let agentIntegrations: AgentIntegrationStatus[] = [];
+let agentScanBusy = false;
+let agentBusyClientId: string | null = null;
+let kcatBusy = false;
+let lastExportedKcatPath = '';
 
 const menuEl = document.getElementById('context-menu') as HTMLDivElement;
 const tabBodyEl = document.getElementById('menu-tab-body') as HTMLDivElement | null;
@@ -509,6 +540,9 @@ function switchTab(nextTab: MenuTabId): void {
   if (tabBodyEl) {
     tabBodyEl.scrollTop = 0;
   }
+  if (activeTab === 'system' && agentIntegrations.length === 0) {
+    void refreshAgentIntegrations(false);
+  }
 }
 
 function renderFooterUpdateState(customLabel?: string, ready = false): void {
@@ -651,6 +685,276 @@ function renderBreedPills(): void {
     requestAnimationFrame(() => {
       activeBtn?.scrollIntoView({ block: 'nearest' });
     });
+  }
+
+  syncKcatActionButtons(activeCat);
+}
+
+function isZhUi(): boolean {
+  const loc = (resolvedBackendLocale || settings.language || 'zh-CN').toLowerCase();
+  return loc.startsWith('zh') || loc === 'auto';
+}
+
+function showKcatHint(msg: string, tone: 'ok' | 'error' | 'info' = 'info', revealablePath = ''): void {
+  const el = document.getElementById('kcat-status-hint');
+  if (!el) return;
+  lastExportedKcatPath = revealablePath;
+  el.textContent = msg;
+  el.classList.remove('hidden', 'is-ok', 'is-error', 'is-clickable');
+  if (tone === 'ok') el.classList.add('is-ok');
+  if (tone === 'error') el.classList.add('is-error');
+  if (revealablePath) {
+    el.classList.add('is-clickable');
+    el.title = revealablePath;
+  } else {
+    el.removeAttribute('title');
+  }
+}
+
+function syncKcatActionButtons(activeCat: CatSkinConfig | undefined): void {
+  const importBtn = document.getElementById('btn-import-kcat') as HTMLButtonElement | null;
+  const exportBtn = document.getElementById('btn-export-kcat') as HTMLButtonElement | null;
+  const zh = isZhUi();
+  if (importBtn) {
+    const labelEl = importBtn.querySelector('span');
+    if (labelEl) labelEl.textContent = zh ? '📥 导入 .kcat 形象' : '📥 Import .kcat';
+    importBtn.disabled = kcatBusy;
+  }
+  const canExport = Boolean(activeCat && activeCat.builtin === false && activeCat.spritePack === true);
+  if (exportBtn) {
+    const labelEl = exportBtn.querySelector('span');
+    if (labelEl) labelEl.textContent = zh ? '📤 导出 .kcat 分享' : '📤 Export .kcat';
+    exportBtn.disabled = kcatBusy || !canExport;
+    exportBtn.title = canExport
+      ? (zh ? '导出当前外置形象为 .kcat 文件分享给他人' : 'Export current custom character as .kcat package')
+      : (zh ? '内置角色不可导出，请先切换至外置/导入的形象包' : 'Only custom/imported sprite packs can be exported');
+  }
+}
+
+async function handleExportKcat(): Promise<void> {
+  if (kcatBusy) return;
+  const zh = isZhUi();
+  const activeCat = catList.find((c) => c.id === settings.catBreed);
+  if (!activeCat || activeCat.builtin !== false || activeCat.spritePack !== true) {
+    showKcatHint(
+      zh ? '内置默认形象不支持导出；请先切换至自定义形象包后再导出 .kcat' : 'Built-in characters cannot be exported; switch to a custom sprite pack first.',
+      'info',
+    );
+    return;
+  }
+  kcatBusy = true;
+  syncKcatActionButtons(activeCat);
+  try {
+    const bundle = await invoke<SpritePackBundle>('export_sprite_pack', { id: activeCat.id });
+    const zipBytes = buildKcatArchive(
+      bundle.files.map((f) => ({ name: f.name, bytes: base64ToBytes(f.base64) })),
+    );
+    const savedPath = await invoke<string>('save_kcat_file', {
+      fileName: bundle.fileName,
+      base64Data: bytesToBase64(zipBytes),
+    });
+    const baseName = savedPath.split(/[/\\]/).pop() || bundle.fileName;
+    showKcatHint(
+      zh ? `✓ 已导出至下载目录：${baseName}（点击打开位置）` : `✓ Exported to Downloads: ${baseName} (click to reveal)`,
+      'ok',
+      savedPath,
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    showKcatHint(zh ? `导出失败：${message}` : `Export failed: ${message}`, 'error');
+  } finally {
+    kcatBusy = false;
+    syncKcatActionButtons(catList.find((c) => c.id === settings.catBreed));
+  }
+}
+
+async function handleImportKcatFile(file: File): Promise<void> {
+  if (kcatBusy) return;
+  const zh = isZhUi();
+  kcatBusy = true;
+  syncKcatActionButtons(catList.find((c) => c.id === settings.catBreed));
+  try {
+    const buffer = await file.arrayBuffer();
+    const entries = await parseKcatArchive(new Uint8Array(buffer));
+    if (!entries.length) {
+      throw new Error(zh ? '压缩包中未发现有效角色资源（至少需包含 idle 图像）' : 'No valid character files found in archive');
+    }
+    const payload = entries.map((e) => ({ name: e.name, base64: bytesToBase64(e.bytes) }));
+    const installedId = await invoke<string>('import_sprite_pack', { files: payload });
+    showKcatHint(
+      zh ? `✓ 已导入并切换至新形象：${installedId}` : `✓ Imported & switched to: ${installedId}`,
+      'ok',
+    );
+    shouldScrollActiveBreed = true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    showKcatHint(zh ? `导入失败：${message}` : `Import failed: ${message}`, 'error');
+  } finally {
+    kcatBusy = false;
+    syncKcatActionButtons(catList.find((c) => c.id === settings.catBreed));
+  }
+}
+
+function showAgentHubFeedback(msg: string, tone: 'ok' | 'error' | 'info' = 'info'): void {
+  const el = document.getElementById('agent-hub-feedback');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden', 'is-ok', 'is-error');
+  if (tone === 'ok') el.classList.add('is-ok');
+  if (tone === 'error') el.classList.add('is-error');
+}
+
+function renderAgentIntegrations(): void {
+  const listEl = document.getElementById('agent-hub-list');
+  const titleEl = document.getElementById('agent-hub-title');
+  const refreshBtn = document.getElementById('btn-scan-agents') as HTMLButtonElement | null;
+  const zh = isZhUi();
+  if (titleEl) titleEl.textContent = zh ? '本机 AI 客户端一键接入' : 'Local AI Clients Hub';
+  if (refreshBtn) {
+    refreshBtn.textContent = agentScanBusy ? (zh ? '扫描中…' : 'Scanning…') : (zh ? '刷新扫描' : 'Rescan');
+    refreshBtn.disabled = agentScanBusy;
+  }
+  if (!listEl) return;
+  listEl.innerHTML = '';
+
+  if (!agentIntegrations.length) {
+    const empty = document.createElement('div');
+    empty.className = 'agent-hub-feedback';
+    empty.textContent = agentScanBusy
+      ? (zh ? '正在扫描本机 AI 客户端…' : 'Scanning local AI clients…')
+      : (zh ? '点击「刷新扫描」检测本机安装的 AI 助手' : 'Click Rescan to detect installed AI assistants');
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const item of agentIntegrations) {
+    const row = document.createElement('div');
+    row.className = 'agent-hub-row';
+    row.title = item.targetPath ? `${item.detail}\n${item.targetPath}` : item.detail;
+
+    const meta = document.createElement('div');
+    meta.className = 'agent-hub-meta';
+
+    const name = document.createElement('span');
+    name.className = 'agent-hub-name';
+    name.textContent = item.name;
+    meta.appendChild(name);
+
+    const badge = document.createElement('span');
+    badge.className = 'agent-hub-badge';
+    if (item.status === 'installed') {
+      badge.classList.add('is-installed');
+      badge.textContent = zh ? '已接入' : 'Connected';
+    } else if (item.status === 'needs_update') {
+      badge.classList.add('is-update');
+      badge.textContent = zh ? '需更新' : 'Update';
+    } else if (item.status === 'passive') {
+      badge.classList.add('is-passive');
+      badge.textContent = zh ? '桥接中' : 'Bridge';
+    } else if (item.detected) {
+      badge.classList.add('is-detected');
+      badge.textContent = zh ? '已检测到' : 'Detected';
+    } else {
+      badge.textContent = zh ? '未安装' : 'Not found';
+    }
+    meta.appendChild(badge);
+    row.appendChild(meta);
+
+    const ops = document.createElement('div');
+    ops.className = 'agent-hub-ops';
+    const rowBusy = agentBusyClientId === item.id;
+
+    if (item.category === 'bridge') {
+      const tag = document.createElement('span');
+      tag.className = 'agent-hub-badge';
+      tag.textContent = item.status === 'passive' ? (zh ? '零Token监听' : 'Zero-Token') : (zh ? '待运行' : 'Standby');
+      ops.appendChild(tag);
+    } else {
+      if (item.canInstall) {
+        const btnInstall = document.createElement('button');
+        btnInstall.type = 'button';
+        btnInstall.className = 'agent-hub-btn is-primary';
+        btnInstall.dataset.agentOp = 'install';
+        btnInstall.dataset.clientId = item.id;
+        btnInstall.disabled = rowBusy;
+        btnInstall.textContent =
+          item.status === 'needs_update'
+            ? (zh ? '更新' : 'Update')
+            : item.status === 'installed'
+              ? (zh ? '重装' : 'Repair')
+              : (zh ? '一键接入' : 'Connect');
+        ops.appendChild(btnInstall);
+      }
+      if (item.canUninstall) {
+        const btnRemove = document.createElement('button');
+        btnRemove.type = 'button';
+        btnRemove.className = 'agent-hub-btn is-danger';
+        btnRemove.dataset.agentOp = 'uninstall';
+        btnRemove.dataset.clientId = item.id;
+        btnRemove.disabled = rowBusy;
+        btnRemove.textContent = zh ? '断开' : 'Remove';
+        ops.appendChild(btnRemove);
+      }
+    }
+
+    row.appendChild(ops);
+    listEl.appendChild(row);
+  }
+}
+
+async function refreshAgentIntegrations(showSummary = false): Promise<void> {
+  if (!inTauriMode || agentScanBusy) return;
+  agentScanBusy = true;
+  renderAgentIntegrations();
+  const zh = isZhUi();
+  try {
+    const items = await invoke<AgentIntegrationStatus[]>('scan_agent_integrations');
+    agentIntegrations = Array.isArray(items) ? items : [];
+    if (showSummary) {
+      const detectedCount = agentIntegrations.filter((i) => i.detected).length;
+      const connectedCount = agentIntegrations.filter((i) => i.status === 'installed' || i.status === 'passive').length;
+      showAgentHubFeedback(
+        zh
+          ? `扫描完成：检测到 ${detectedCount} 个本机客户端，其中 ${connectedCount} 个已就绪`
+          : `Scan complete: ${detectedCount} detected, ${connectedCount} active`,
+        'ok',
+      );
+    }
+  } catch (err) {
+    if (showSummary) {
+      showAgentHubFeedback(String(err), 'error');
+    }
+  } finally {
+    agentScanBusy = false;
+    renderAgentIntegrations();
+  }
+}
+
+async function handleAgentIntegrationOp(clientId: string, op: 'install' | 'uninstall'): Promise<void> {
+  if (!inTauriMode || agentBusyClientId) return;
+  agentBusyClientId = clientId;
+  renderAgentIntegrations();
+  const zh = isZhUi();
+  try {
+    const updated = await invoke<AgentIntegrationStatus>(
+      op === 'install' ? 'install_agent_integration' : 'uninstall_agent_integration',
+      { clientId },
+    );
+    const idx = agentIntegrations.findIndex((i) => i.id === clientId);
+    if (idx >= 0) agentIntegrations[idx] = updated;
+    else agentIntegrations.push(updated);
+    showAgentHubFeedback(
+      op === 'install'
+        ? (zh ? `✓ ${updated.name} 已安全写入接入配置（旧配置已备份 .bak）` : `✓ Connected ${updated.name} (backup saved)`)
+        : (zh ? `已清理 ${updated.name} 中的 KuroCat 联动条目` : `Disconnected ${updated.name}`),
+      'ok',
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    showAgentHubFeedback(msg, 'error');
+  } finally {
+    agentBusyClientId = null;
+    renderAgentIntegrations();
   }
 }
 
@@ -1985,6 +2289,15 @@ async function bootstrap(): Promise<void> {
         case 'copy-hooks':
           void copyAgentHooksConfig();
           break;
+        case 'import-kcat':
+          (document.getElementById('kcat-file-input') as HTMLInputElement | null)?.click();
+          break;
+        case 'export-kcat':
+          void handleExportKcat();
+          break;
+        case 'scan-agents':
+          void refreshAgentIntegrations(true);
+          break;
         case 'open-tail-picker':
           void invoke('open_tail_picker_from_menu');
           break;
@@ -2651,6 +2964,31 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  const kcatInputEl = document.getElementById('kcat-file-input') as HTMLInputElement | null;
+  if (kcatInputEl) {
+    kcatInputEl.addEventListener('change', () => {
+      const file = kcatInputEl.files?.[0];
+      kcatInputEl.value = '';
+      if (file) void handleImportKcatFile(file);
+    });
+  }
+
+  document.getElementById('kcat-status-hint')?.addEventListener('click', () => {
+    if (lastExportedKcatPath) {
+      void invoke('reveal_path', { path: lastExportedKcatPath }).catch(() => {});
+    }
+  });
+
+  document.getElementById('agent-hub-list')?.addEventListener('click', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const btn = target?.closest<HTMLButtonElement>('button[data-agent-op][data-client-id]');
+    if (!btn) return;
+    ev.stopPropagation();
+    const op = btn.dataset.agentOp === 'uninstall' ? 'uninstall' : 'install';
+    const clientId = btn.dataset.clientId || '';
+    if (clientId) void handleAgentIntegrationOp(clientId, op);
+  });
+
   if (!inTauri) return;
 
   await listen<AppSettings>('kuro-settings', (ev) => {
@@ -2779,6 +3117,9 @@ async function bootstrap(): Promise<void> {
       }
       syncUI();
       renderFooterUpdateState();
+      if (activeTab === 'system') {
+        void refreshAgentIntegrations(false);
+      }
       if (tabBodyEl) tabBodyEl.scrollTop = 0;
     } catch {}
   });

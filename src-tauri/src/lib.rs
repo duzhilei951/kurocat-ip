@@ -1807,6 +1807,93 @@ fn get_agent_hooks_config(state: State<'_, AppState>) -> String {
     }
 }
 
+#[tauri::command]
+fn scan_agent_integrations() -> Vec<companion_hooks::AgentIntegrationStatus> {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "KuroCat.exe".to_string());
+    companion_hooks::scan_agent_integrations(&exe)
+}
+
+#[tauri::command]
+fn install_agent_integration(
+    state: State<'_, AppState>,
+    client_id: String,
+) -> Result<companion_hooks::AgentIntegrationStatus, String> {
+    let port = {
+        let s = state.settings.lock().unwrap();
+        if s.mcp_port == 0 { 27420 } else { s.mcp_port }
+    };
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "KuroCat.exe".to_string());
+    companion_hooks::install_agent_integration(&client_id, &exe, port)
+}
+
+#[tauri::command]
+fn uninstall_agent_integration(
+    client_id: String,
+) -> Result<companion_hooks::AgentIntegrationStatus, String> {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "KuroCat.exe".to_string());
+    companion_hooks::uninstall_agent_integration(&client_id, &exe)
+}
+
+#[tauri::command]
+fn export_sprite_pack(id: String) -> Result<cats::SpritePackBundle, String> {
+    cats::read_sprite_pack_bundle(&id)
+}
+
+#[tauri::command]
+fn import_sprite_pack(
+    app: AppHandle,
+    files: Vec<cats::SpritePackBundleFile>,
+) -> Result<String, String> {
+    let id = cats::install_sprite_pack_files(files)?;
+    apply_breed_and_save(&app, &id);
+    reload_and_emit_all(&app);
+    Ok(id)
+}
+
+#[tauri::command]
+fn save_kcat_file(file_name: String, base64_data: String) -> Result<String, String> {
+    cats::save_export_file_to_downloads(&file_name, &base64_data)
+}
+
+#[tauri::command]
+fn reveal_path(path: String) -> Result<(), String> {
+    let target = std::path::Path::new(&path);
+    if !target.exists() {
+        return Err("文件不存在".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", target.to_string_lossy()))
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args(["-R", &target.to_string_lossy()])
+            .spawn()
+            .map_err(|e| format!("打开 Finder 失败: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let dir = target.parent().unwrap_or(target);
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("打开目录失败: {e}"))?;
+        Ok(())
+    }
+}
+
 /// Must be `async fn` + `spawn_blocking` so window resizes/topmost updates/IPC emits never
 /// re-enter Windows WebView2 COM STA synchronously inside `WebMessageReceived` (which deadlocks
 /// the Win32 message loop and ghosts `KuroCat Menu (未响应)`).
@@ -10022,6 +10109,13 @@ pub fn run() {
             restart_as_admin,
             get_mcp_config,
             get_agent_hooks_config,
+            scan_agent_integrations,
+            install_agent_integration,
+            uninstall_agent_integration,
+            export_sprite_pack,
+            import_sprite_pack,
+            save_kcat_file,
+            reveal_path,
             get_obs_url,
             broadcast_pet_interaction,
             trigger_pet_emotion,

@@ -623,6 +623,303 @@ pub fn is_sprite_breed(id: &str) -> bool {
     is_builtin_sprite_breed(id) || has_external_sprite_pack(id)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpritePackBundleFile {
+    pub name: String,
+    pub base64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpritePackBundle {
+    pub id: String,
+    pub name: String,
+    pub file_name: String,
+    pub files: Vec<SpritePackBundleFile>,
+}
+
+const MAX_EXPORT_DOWNLOAD_BYTES: usize = 16 * 1024 * 1024;
+
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+
+    let cleaned: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.len() % 4 != 0 {
+        return Err("Base64 数据长度不是 4 的倍数".to_string());
+    }
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for chunk in cleaned.chunks_exact(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3]).ok_or_else(|| "Base64 包含非法字符".to_string())?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return Err("Base64 填充字节非法".to_string());
+        }
+    }
+    Ok(out)
+}
+
+fn has_supported_image_magic(bytes: &[u8]) -> bool {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']) {
+        return true;
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return true;
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return true;
+    }
+    false
+}
+
+fn is_allowed_sprite_filename(raw_name: &str) -> Option<(String, bool)> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "manifest.json" {
+        return Some(("manifest.json".to_string(), false));
+    }
+    let (stem, ext) = lower.rsplit_once('.')?;
+    if !matches!(stem, "idle" | "blink" | "shy" | "happy" | "cross") {
+        return None;
+    }
+    if !matches!(ext, "png" | "webp" | "jpg" | "jpeg") {
+        return None;
+    }
+    Some((lower, stem == "idle"))
+}
+
+pub fn read_sprite_pack_bundle_in(
+    root: &std::path::Path,
+    id_raw: &str,
+) -> Result<SpritePackBundle, String> {
+    let clean_id = sanitize_cat_id(id_raw);
+    let entry = scan_external_sprite_dirs_in(root)
+        .into_iter()
+        .find(|e| e.id == clean_id)
+        .ok_or_else(|| {
+            "仅支持导出外置自定义形象包（内置默认角色不可直接导出；推荐使用形象技能生成后导出）"
+                .to_string()
+        })?;
+
+    let mut files = Vec::new();
+    let manifest_bytes = serde_json::to_vec_pretty(&entry.manifest)
+        .map_err(|e| format!("序列化 manifest.json 失败: {e}"))?;
+    files.push(SpritePackBundleFile {
+        name: "manifest.json".to_string(),
+        base64: encode_base64(&manifest_bytes),
+    });
+
+    for stem in ["idle", "blink", "shy", "happy", "cross"] {
+        let Some((img_path, _mime)) = find_sprite_image_file(&entry.dir, stem) else {
+            if stem == "idle" {
+                return Err("该形象包缺少 idle 主图，无法导出".to_string());
+            }
+            continue;
+        };
+        let bytes = fs::read(&img_path).map_err(|e| format!("读取 {stem} 贴图失败: {e}"))?;
+        if bytes.is_empty() || bytes.len() as u64 > MAX_SPRITE_FILE_BYTES {
+            return Err(format!("{stem} 贴图文件过大或为空，无法导出"));
+        }
+        let ext = img_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_else(|| "png".to_string());
+        files.push(SpritePackBundleFile {
+            name: format!("{stem}.{ext}"),
+            base64: encode_base64(&bytes),
+        });
+    }
+
+    Ok(SpritePackBundle {
+        file_name: format!("{}.kcat", entry.id),
+        id: entry.id,
+        name: entry.name,
+        files,
+    })
+}
+
+pub fn read_sprite_pack_bundle(id_raw: &str) -> Result<SpritePackBundle, String> {
+    read_sprite_pack_bundle_in(&sprites_dir(), id_raw)
+}
+
+pub fn install_sprite_pack_files_in(
+    root: &std::path::Path,
+    files: Vec<SpritePackBundleFile>,
+) -> Result<String, String> {
+    if files.is_empty() {
+        return Err("角色包内容为空".to_string());
+    }
+
+    let mut manifest: Option<SpritePackManifest> = None;
+    let mut decoded_entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut has_idle = false;
+
+    for item in files {
+        let Some((norm_name, is_idle)) = is_allowed_sprite_filename(&item.name) else {
+            continue;
+        };
+        let bytes = decode_base64(&item.base64)?;
+        if bytes.is_empty() || bytes.len() as u64 > MAX_SPRITE_FILE_BYTES {
+            return Err(format!("文件 {norm_name} 大小超出限制（最大 2MB）"));
+        }
+        if norm_name == "manifest.json" {
+            let parsed: SpritePackManifest = serde_json::from_slice(&bytes)
+                .map_err(|e| format!("manifest.json 解析失败: {e}"))?;
+            manifest = Some(parsed);
+        } else {
+            if !has_supported_image_magic(&bytes) {
+                return Err(format!("文件 {norm_name} 不是有效的 PNG/WebP/JPG 图像"));
+            }
+            if is_idle {
+                has_idle = true;
+            }
+            decoded_entries.push((norm_name, bytes));
+        }
+    }
+
+    if !has_idle {
+        return Err("角色包缺少必需的 idle 主帧（idle.png / idle.webp / idle.jpg）".to_string());
+    }
+
+    let mut manifest = manifest.unwrap_or_default();
+    let raw_id = if manifest.id.trim().is_empty() {
+        manifest.name.trim()
+    } else {
+        manifest.id.trim()
+    };
+    let clean_id = sanitize_cat_id(raw_id);
+    if clean_id == "custom" && !raw_id.eq_ignore_ascii_case("custom") {
+        return Err("manifest.json 中缺少有效角色 id / name".to_string());
+    }
+    if is_reserved_builtin_cat_id(&clean_id) || is_builtin_sprite_breed(&clean_id) {
+        return Err(format!("角色 ID '{clean_id}' 与内置角色冲突，导入已拒绝"));
+    }
+
+    manifest.id = clean_id.clone();
+    if manifest.name.trim().is_empty() {
+        manifest.name = clean_id.clone();
+    } else {
+        manifest.name = manifest.name.trim().chars().take(48).collect();
+    }
+
+    let target_dir = root.join(&clean_id);
+    if !target_dir.exists() && scan_external_sprite_dirs_in(root).len() >= MAX_EXTERNAL_SPRITE_PACKS {
+        return Err(format!(
+            "外置角色包已达上限（最多 {MAX_EXTERNAL_SPRITE_PACKS} 个），请先删除不需要的角色"
+        ));
+    }
+
+    fs::create_dir_all(&target_dir).map_err(|e| format!("创建角色目录失败: {e}"))?;
+
+    // Remove older frame files with stale extensions before writing imported frames.
+    for stem in ["idle", "blink", "shy", "happy", "cross"] {
+        for ext in ["png", "webp", "jpg", "jpeg"] {
+            let candidate = target_dir.join(format!("{stem}.{ext}"));
+            if candidate.is_file() {
+                let _ = fs::remove_file(candidate);
+            }
+        }
+    }
+
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| format!("生成 manifest.json 失败: {e}"))?;
+    fs::write(target_dir.join("manifest.json"), manifest_bytes)
+        .map_err(|e| format!("写入 manifest.json 失败: {e}"))?;
+
+    for (name, bytes) in decoded_entries {
+        fs::write(target_dir.join(&name), bytes)
+            .map_err(|e| format!("写入贴图 {name} 失败: {e}"))?;
+    }
+
+    Ok(clean_id)
+}
+
+pub fn install_sprite_pack_files(files: Vec<SpritePackBundleFile>) -> Result<String, String> {
+    install_sprite_pack_files_in(&sprites_dir(), files)
+}
+
+pub fn save_export_file_to_downloads(file_name: &str, base64_data: &str) -> Result<String, String> {
+    let raw_name = file_name.trim().replace(['\\', '/'], "");
+    let base_stem: String = raw_name
+        .strip_suffix(".kcat")
+        .unwrap_or(&raw_name)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(48)
+        .collect();
+    let stem = if base_stem.is_empty() {
+        "character".to_string()
+    } else {
+        base_stem
+    };
+
+    let bytes = decode_base64(base64_data)?;
+    if bytes.is_empty() || bytes.len() > MAX_EXPORT_DOWNLOAD_BYTES {
+        return Err("导出的 .kcat 文件体积异常".to_string());
+    }
+
+    let downloads_dir = {
+        #[cfg(windows)]
+        {
+            std::env::var_os("USERPROFILE")
+                .map(|h| PathBuf::from(h).join("Downloads"))
+                .unwrap_or_else(sprites_dir)
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var_os("HOME")
+                .map(|h| PathBuf::from(h).join("Downloads"))
+                .unwrap_or_else(sprites_dir)
+        }
+    };
+    let dest_dir = if downloads_dir.is_dir() || fs::create_dir_all(&downloads_dir).is_ok() {
+        downloads_dir
+    } else {
+        sprites_dir()
+    };
+
+    let mut out_path = dest_dir.join(format!("{stem}.kcat"));
+    if out_path.exists() {
+        for idx in 2..=99u32 {
+            let candidate = dest_dir.join(format!("{stem}-{idx}.kcat"));
+            if !candidate.exists() {
+                out_path = candidate;
+                break;
+            }
+        }
+    }
+    fs::write(&out_path, bytes).map_err(|e| format!("保存导出包失败: {e}"))?;
+    Ok(out_path.to_string_lossy().to_string())
+}
+
 pub fn builtin_cats() -> Vec<CatSkinConfig> {
     vec![
         CatSkinConfig {
@@ -1642,6 +1939,56 @@ mod tests {
         assert_eq!(packs[0].emoji.as_deref(), Some("🍡"));
         assert!(packs[0].idle_url.starts_with("data:image/png;base64,"));
         assert!(packs[0].blink_url.is_none());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn base64_and_sprite_pack_bundle_roundtrip_and_reject_reserved_ids() {
+        assert_eq!(decode_base64("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(decode_base64("YWJjZA==").unwrap(), b"abcd");
+        assert!(decode_base64("abc").is_err());
+
+        let base = std::env::temp_dir().join(format!(
+            "kurocat_kcat_roundtrip_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        let files = vec![
+            SpritePackBundleFile {
+                name: "manifest.json".to_string(),
+                base64: encode_base64(
+                    br#"{"id":"mochi-cat","name":"麻薯猫","emoji":"🍡"}"#,
+                ),
+            },
+            SpritePackBundleFile {
+                name: "idle.png".to_string(),
+                base64: encode_base64(png_bytes),
+            },
+        ];
+        let installed_id = install_sprite_pack_files_in(&base, files).unwrap();
+        assert_eq!(installed_id, "mochi-cat");
+
+        let exported = read_sprite_pack_bundle_in(&base, "mochi-cat").unwrap();
+        assert_eq!(exported.id, "mochi-cat");
+        assert_eq!(exported.file_name, "mochi-cat.kcat");
+        assert!(exported.files.iter().any(|f| f.name == "manifest.json"));
+        assert!(exported.files.iter().any(|f| f.name == "idle.png"));
+
+        let reserved = vec![
+            SpritePackBundleFile {
+                name: "manifest.json".to_string(),
+                base64: encode_base64(br#"{"id":"dafeiyu","name":"Shadow"}"#),
+            },
+            SpritePackBundleFile {
+                name: "idle.png".to_string(),
+                base64: encode_base64(png_bytes),
+            },
+        ];
+        assert!(install_sprite_pack_files_in(&base, reserved).is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

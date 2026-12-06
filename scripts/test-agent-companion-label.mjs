@@ -19,6 +19,8 @@ test('agent companion label: ids that were already opaque stay opaque', () => {
   for (const id of [
     '',
     'dsh:abc123',
+    't3:a7fb54cd',
+    'opencode:ses_1a2b',
     '8f4c2d1e-7b3a-4c5d-9e6f-1a2b3c4d5e6f',
     'sess_abc123',
     'task-1234',
@@ -30,6 +32,9 @@ test('agent companion label: ids that were already opaque stay opaque', () => {
     assert.equal(isOpaqueSessionId(id), true, id);
     assert.equal(labelFor(id, 'Cursor'), 'Cursor', id);
   }
+  assert.equal(labelFor('t3:a7fb54cd', 'Antigravity'), 'Antigravity');
+  assert.equal(labelFor('opencode:default', 'OpenCode'), 'OpenCode');
+  assert.equal(labelFor('cherry:studio', 'Cherry Studio'), 'Cherry Studio');
 });
 
 test('agent companion label: custom session names are still shown verbatim', () => {

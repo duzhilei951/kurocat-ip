@@ -154,6 +154,28 @@
               </button>
             </div>
             <div class="breed-chips" id="breed-pills"></div>
+            <div class="breed-kcat-bar">
+              <input type="file" id="kcat-file-input" class="hidden" accept=".kcat,.zip" />
+              <button
+                class="kcat-action-btn"
+                data-action="import-kcat"
+                id="btn-import-kcat"
+                type="button"
+                title="导入他人分享的 .kcat 形象包，无需重编直接切换使用"
+              >
+                <span>📥 导入 .kcat 形象</span>
+              </button>
+              <button
+                class="kcat-action-btn"
+                data-action="export-kcat"
+                id="btn-export-kcat"
+                type="button"
+                title="将当前外置形象包导出为 .kcat 文件分享给他人"
+              >
+                <span>📤 导出 .kcat 分享</span>
+              </button>
+            </div>
+            <div class="kcat-status-hint hidden" id="kcat-status-hint"></div>
           </section>
 
           <!-- Card 2: Style & Visual Engine (Collapsible, default expanded) -->
@@ -1068,6 +1090,22 @@
                 </button>
               </div>
               <div class="live-guide-hint" id="mcp-guide-hint" data-i18n="menu.mcp_guide_hint">复制提示词发给 AI，桌面实时显示任务状态与完成提醒</div>
+              <div class="agent-hub-section">
+                <div class="agent-hub-head">
+                  <span class="agent-hub-title" id="agent-hub-title">本机 AI 客户端一键接入</span>
+                  <button
+                    class="agent-hub-refresh"
+                    data-action="scan-agents"
+                    id="btn-scan-agents"
+                    type="button"
+                    title="重新扫描本机已安装的 AI 编程助手"
+                  >
+                    刷新扫描
+                  </button>
+                </div>
+                <div class="agent-hub-list" id="agent-hub-list"></div>
+                <div class="agent-hub-feedback hidden" id="agent-hub-feedback"></div>
+              </div>
             </div>
           </section>
 
