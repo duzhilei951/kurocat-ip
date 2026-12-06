@@ -11,7 +11,7 @@
 ## 运行
 
 ```powershell
-node "F:\智能体开发\开源项目\我的开源项目\kurocat-ip\bridge\bridge.mjs"
+node bridge/bridge.mjs
 ```
 
 后台隐藏运行：双击或把 `start-bridge.vbs` 放进

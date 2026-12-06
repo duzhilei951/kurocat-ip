@@ -1,6 +1,19 @@
+> ## ✨ KuroCat-IP 衍生定制版（零编译换装版）说明与致谢
+>
+> 本仓库是基于开源 **MIT 协议**项目 [**qianyiai/KuroCat**](https://github.com/qianyiai/KuroCat)（原版唯一官网：[kurocat.org](https://kurocat.org/)）的**第三方二次开发衍生版**，完整保留原作者版权与 `LICENSE` 声明，**非官方仓库**。
+>
+> **本衍生版新增核心特性（面向普通用户零编译换装）：**
+> 1. **零编译外部 2D 精灵包热加载器**：无需安装 Rust / Node，只需把 `idle/blink/shy/happy/cross`（`.webp`/`.png`）与 `manifest.json` 放进 `%APPDATA%\kuro-cat-pet\sprites\<id>\`（macOS: `~/Library/Application Support/kuro-cat-pet/sprites/<id>/`，Linux: `~/.config/kuro-cat-pet/sprites/<id>/`），即可在桌宠右键菜单或 MCP 中免重启秒切换，同样支持打字跟手、握鼠标、隐私捂眼与边缘偷看！
+> 2. **配套开源 AI 技能包 [`skills/kurocat-avatar-maker`](./skills/kurocat-avatar-maker/README.md)**：发 1 张照片或 `2x2` 表情表给你的 AI 助手（或使用即梦/豆包/ChatGPT 免费提示词出图），自动抠白底保眼白、统一 `448×556`、自动采样袖口与肤色并一键安装上桌。
+> 3. **MCP 独立开关**：不需要联动编程 Agent 的普通用户，可在设置面板中随时关闭「AI 任务联动 & MCP」开关，所有键鼠动画与换装功能 100% 独立稳定运行。
+>
+> 👉 **小白快速上手**：前往本仓库 [Releases](../../releases) 下载最新 Windows 免安装版 `.exe` 与 `kurocat-avatar-maker.zip`，按 [技能说明文档](./skills/kurocat-avatar-maker/README.md) 3 分钟把你自己的分身搬上桌面！
+
+---
+
 <div align="center">
   <img src="docs/kurocat-icon.png" alt="KuroCat" width="64" height="64" />
-  <h1>KuroCat — 开源 3D 桌面打字小黑猫 &amp; AI 伴侣</h1>
+  <h1>KuroCat — 开源 3D 桌面打字小黑猫 &amp; AI 伴侣（上游原版介绍）</h1>
   <p>
     <strong>免费开源的 3D / 2D 透明置顶桌面打字小黑猫 &amp; AI 编程伴侣 · 唯一官网 <a href="https://kurocat.org/">kurocat.org</a></strong><br />
     <sub>轻量 Rust + Tauri v2 打造 · 谨防假冒木马站 kurocat.net · 一张照片把自家毛孩子放上桌 · 实时显示 AI Agent 任务进度 · 输密码自动捂眼 · OBS 免抠像</sub>

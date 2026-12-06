@@ -1,2 +1,4 @@
+Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
-sh.Run """C:\Program Files\nodejs\node.exe"" ""F:\智能体开发\开源项目\我的开源项目\kurocat-ip\bridge\bridge.mjs""", 0, False
+bridgeJs = fso.BuildPath(fso.GetParentFolderName(WScript.ScriptFullName), "bridge.mjs")
+sh.Run "node """ & bridgeJs & """", 0, False

@@ -7,7 +7,9 @@ src-tauri/target-win7/
 src-kylin/target/
 *.exe
 *.msi
+*.zip
 *.log
+过程文件/
 .DS_Store
 Thumbs.db
 __pycache__/
