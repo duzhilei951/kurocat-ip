@@ -1629,7 +1629,7 @@ mod tests {
         fs::write(base.join("my-buddy").join("idle.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         fs::write(
             base.join("my-buddy").join("manifest.json"),
-            r#"{"name":"小团子","emoji":"🍡","armStyle":"short_sleeve","sleeveColor":"#ff9fc4"}"#,
+            r##"{"name":"小团子","emoji":"🍡","armStyle":"short_sleeve","sleeveColor":"#ff9fc4"}"##,
         )
         .unwrap();
         fs::write(base.join("dafeiyu").join("idle.png"), b"\x89PNG\r\n\x1a\n").unwrap();

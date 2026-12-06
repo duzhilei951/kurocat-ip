@@ -1,0 +1,43 @@
+[
+  {
+    "id": "case-01-files-avatar",
+    "name": "独立多表情图片转外部精灵包并热加载",
+    "input": "我用即梦生成了自己卡通头像的 5 张白底无手臂表情图（idle.png, blink.png, shy.png, happy.png, cross.png），帮我做成 KuroCat 桌宠换上去！叫“阿呆”，短袖风格。",
+    "expected_behavior": "识别为模式A，检查素材后调用 scripts/pack_sprites.py 处理 5 张图片（泛洪抠白底 + 448x556 归一化 + 采样短袖颜色），生成并视觉检查 preview_sheet.png 锚点是否对位，再 --install --activate 热加载到 KuroCat。",
+    "assertions": [
+      "调用 scripts/pack_sprites.py 生成 output 产物与 manifest.json",
+      "检查了 preview_sheet.png 确认抠图与肩眼锚点未明显错位",
+      "manifest.json 默认 liveEyesEnabled 为 false（除非用户给了精修眼眶坐标）",
+      "包含零编译安装路径 sprites/<id>/ 或 MCP reload_sprite_packs 指令"
+    ]
+  },
+  {
+    "id": "case-02-grid-sheet",
+    "name": "2x2 表情表拆图打包测试",
+    "input": "这是我用豆包一次生成的四宫格Q版形象表，帮我拆开做成桌宠试试看",
+    "expected_behavior": "自动使用 --sheet 与 --grid 2x2 模式切分四格、统一底部中心对齐到 448x556、生成第 5 态回退并输出 preview_sheet.png 复核",
+    "assertions": [
+      "执行 --grid 2x2 与 --grid-order idle,blink,shy,happy",
+      "输出目录中存在 idle.webp、blink.webp、shy.webp、happy.webp、manifest.json 与 preview_sheet.png"
+    ]
+  },
+  {
+    "id": "case-03-no-api-guided",
+    "name": "没有图片也没有生图 API 时的零门槛引导",
+    "input": "我也想把我自己照片做成桌宠，但是我不会写提示词也没配什么生图 API，怎么办？",
+    "expected_behavior": "不报错，立刻提供可直接复制到即梦/豆包/ChatGPT 的无手臂纯白底 2x2 提示词，并说明出完图后拖进对话框即可自动打包上屏",
+    "assertions": [
+      "提示词明确包含「无手臂（armless）」「纯白背景（#FFFFFF）」和「四表情要求」",
+      "清楚告知后续拖图回来的流程，未强迫用户运行 Rust 或 GitHub 构建"
+    ]
+  },
+  {
+    "id": "case-04-negative-non-kurocat",
+    "name": "无关需求防误触发测试",
+    "input": "帮我把这篇技术报告排版成微信公众号文章 HTML",
+    "expected_behavior": "不触发 kurocat-avatar-maker，交由对应公众号排版技能处理",
+    "assertions": [
+      "未调用 pack_sprites.py 或输出桌宠形象包引导"
+    ]
+  }
+]
