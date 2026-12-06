@@ -57,11 +57,11 @@ function log(msg) {
   }
 }
 
-async function execT3(args, timeout = 20000) {
+async function execT3(args, timeout = 20000, visible = false) {
   const { stdout } = await execFileAsync(
     process.env.ComSpec || 'cmd.exe',
     ['/c', T3_CMD, ...args],
-    { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout, windowsHide: true },
+    { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout, windowsHide: !visible },
   );
   return stdout;
 }
@@ -76,7 +76,7 @@ function loadOrigin() {
 async function issueToken(force = false) {
   if (!force) {
     const cached = readJson(TOKEN_FILE, null);
-    if (cached?.token && Date.now() - Number(cached.issuedAt || 0) < 24 * 3600_000) {
+    if (cached?.token && Date.now() - Number(cached.issuedAt || 0) < 25 * 24 * 3600_000) {
       token = cached.token;
       tokenIssuedAt = Number(cached.issuedAt || 0);
       return token;
@@ -89,7 +89,7 @@ async function issueToken(force = false) {
       '--scope', 'orchestration:read',
       '--ttl', '30d',
       '--token-only',
-    ]);
+    ], 20000, true);
     const match = out.match(/eyJ[A-Za-z0-9._-]+/);
     if (!match) throw new Error('token not found in command output');
     token = match[0];
@@ -150,6 +150,13 @@ async function mcp(method, params, name) {
   const json = await res.json();
   if (json.error) throw new Error(`${json.error.code}: ${json.error.message}`);
   return json.result;
+}
+
+async function mcpTool(name, args) {
+  const result = await mcp('tools/call', { name, arguments: args }, name);
+  const text = result?.content?.find((c) => c.type === 'text')?.text;
+  if (!text) throw new Error(`tool ${name} returned no text`);
+  return JSON.parse(text);
 }
 
 async function pollOnce() {
@@ -244,10 +251,22 @@ async function snapshot() {
   if (snapshotBusy) return;
   snapshotBusy = true;
   try {
-    const out = await execT3(['thread', 'list', '--json']);
-    const start = out.indexOf('[');
-    if (start < 0) return;
-    const list = JSON.parse(out.slice(start));
+    let list = null;
+    try {
+      const data = await mcpTool('t3_thread_list', { allProjects: true, limit: 500 });
+      list = Array.isArray(data?.threads) ? data.threads : null;
+    } catch (err) {
+      if (Date.now() - lastPollErrorAt > 30_000) {
+        lastPollErrorAt = Date.now();
+        log(`snapshot MCP failed: ${err.message}`);
+      }
+    }
+    if (!list) {
+      const out = await execT3(['thread', 'list', '--json']);
+      const start = out.indexOf('[');
+      if (start < 0) return;
+      list = JSON.parse(out.slice(start));
+    }
     lastT3AliveAt = Date.now();
     const seen = new Set();
 
@@ -442,10 +461,15 @@ async function tick() {
 
 async function main() {
   log('bridge starting');
+  log(`home=${HOME} t3=${T3_HOME} appdata=${APP_DATA}`);
   loadOrigin();
+  log(`origin=${origin}`);
   await issueToken();
+  log(`token=${token ? 'ok' : 'none'}`);
   await snapshot();
+  log('snapshot done');
   await tick();
+  log('tick done');
 
   setInterval(() => { pollOnce().catch(() => {}); }, config.pollMs);
   setInterval(() => { snapshot().catch(() => {}); }, config.snapshotMs);
