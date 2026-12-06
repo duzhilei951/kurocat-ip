@@ -951,27 +951,24 @@ where
     let (original_bytes, has_bom, use_crlf, trailing_nl, mut doc) = if existed {
         let bytes = fs::read(path).map_err(|e| format!("读取现有配置失败: {e}"))?;
         let bom = bytes.starts_with(UTF8_BOM);
-        let body = if bom {
-            &bytes[UTF8_BOM.len()..]
-        } else {
-            &bytes[..]
+        let (use_crlf, trailing_nl, parsed) = {
+            let body = if bom {
+                &bytes[UTF8_BOM.len()..]
+            } else {
+                &bytes[..]
+            };
+            let source = std::str::from_utf8(body)
+                .map_err(|_| "现有配置文件不是有效的 UTF-8 文本，已跳过修改".to_string())?;
+            let parsed: Value = serde_json::from_str(source).map_err(|_| {
+                "现有配置文件包含注释或非标准 JSON 格式，为防覆盖您的设置，请改用「复制配置」手动合并"
+                    .to_string()
+            })?;
+            if !parsed.is_object() {
+                return Err("现有配置根节点不是 JSON 对象，已中止写入".to_string());
+            }
+            (source.contains("\r\n"), source.ends_with('\n'), parsed)
         };
-        let source = std::str::from_utf8(body)
-            .map_err(|_| "现有配置文件不是有效的 UTF-8 文本，已跳过修改".to_string())?;
-        let parsed: Value = serde_json::from_str(source).map_err(|_| {
-            "现有配置文件包含注释或非标准 JSON 格式，为防覆盖您的设置，请改用「复制配置」手动合并"
-                .to_string()
-        })?;
-        if !parsed.is_object() {
-            return Err("现有配置根节点不是 JSON 对象，已中止写入".to_string());
-        }
-        (
-            Some(bytes),
-            bom,
-            source.contains("\r\n"),
-            source.ends_with('\n'),
-            parsed,
-        )
+        (Some(bytes), bom, use_crlf, trailing_nl, parsed)
     } else {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
@@ -1091,10 +1088,8 @@ fn nested_group_has_kurocat(group: &Value, source_name: &str) -> (bool, Vec<Pars
     };
     let mut found = Vec::new();
     for h in hooks {
-        if let Some(ho) = h.as_object() {
-            if let Some(p) = handler_matches_kurocat(ho, source_name, false) {
-                found.push(p);
-            }
+        if let Some(p) = handler_matches_kurocat(h, source_name, &["command"]) {
+            found.push(p);
         }
     }
     (!found.is_empty(), found)
@@ -1115,11 +1110,7 @@ fn strip_nested_kurocat_from_group(group: &mut Value, source_name: &str) -> bool
     let Some(Value::Array(hooks)) = obj.get_mut("hooks") else {
         return false;
     };
-    hooks.retain(|h| {
-        h.as_object()
-            .and_then(|ho| handler_matches_kurocat(ho, source_name, false))
-            .is_none()
-    });
+    hooks.retain(|h| handler_matches_kurocat(h, source_name, &["command"]).is_none());
     hooks.is_empty()
 }
 

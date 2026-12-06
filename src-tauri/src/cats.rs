@@ -705,14 +705,17 @@ fn is_allowed_sprite_filename(raw_name: &str) -> Option<(String, bool)> {
     if lower == "manifest.json" {
         return Some(("manifest.json".to_string(), false));
     }
-    let (stem, ext) = lower.rsplit_once('.')?;
-    if !matches!(stem, "idle" | "blink" | "shy" | "happy" | "cross") {
-        return None;
-    }
-    if !matches!(ext, "png" | "webp" | "jpg" | "jpeg") {
-        return None;
-    }
-    Some((lower, stem == "idle"))
+    let is_idle = {
+        let (stem, ext) = lower.rsplit_once('.')?;
+        if !matches!(stem, "idle" | "blink" | "shy" | "happy" | "cross") {
+            return None;
+        }
+        if !matches!(ext, "png" | "webp" | "jpg" | "jpeg") {
+            return None;
+        }
+        stem == "idle"
+    };
+    Some((lower, is_idle))
 }
 
 pub fn read_sprite_pack_bundle_in(
@@ -1961,7 +1964,7 @@ mod tests {
             SpritePackBundleFile {
                 name: "manifest.json".to_string(),
                 base64: encode_base64(
-                    br#"{"id":"mochi-cat","name":"麻薯猫","emoji":"🍡"}"#,
+                    r#"{"id":"mochi-cat","name":"麻薯猫","emoji":"🍡"}"#.as_bytes(),
                 ),
             },
             SpritePackBundleFile {
