@@ -22,10 +22,10 @@ node "F:\智能体开发\开源项目\我的开源项目\kurocat-ip\bridge\bridg
 | T3 状态/事件 | KuroCat |
 |---|---|
 | running / starting / preparing / queued | working（仅显示状态气泡，不自动敲键盘；如需开启可在 `bridge.config.json` 设 `"autoType": true`） |
-| waiting / thread.needs_input | waiting（响铃） |
+| waiting / thread.needs_input | waiting（默认静音，可在 `bridge.config.json` 设 `"sound": true` 开启提示音） |
 | thread.input_resolved | working |
-| completed | done（响铃） |
-| failed / rolled_back | error（响铃） |
+| completed | done（默认静音） |
+| failed / rolled_back | error（默认静音） |
 | interrupted / cancelled | idle |
 
 同一线程用 `t3:<threadId 前 8 位>` 作为气泡会话；超过 4 个活跃线程时，前 3 个单独显示，第 4 个显示合并摘要。

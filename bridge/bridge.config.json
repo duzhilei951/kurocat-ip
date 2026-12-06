@@ -4,5 +4,6 @@
   "snapshotMs": 2000,
   "maxAgeMs": 60000,
   "maxBubbles": 4,
-  "autoType": false
+  "autoType": false,
+  "sound": false
 }

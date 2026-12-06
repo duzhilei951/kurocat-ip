@@ -22,6 +22,7 @@ const config = {
   maxAgeMs: 60000,
   maxBubbles: 4,
   autoType: false,
+  sound: false,
   ...readJson(path.join(HERE, 'bridge.config.json'), {}),
 };
 
@@ -394,7 +395,7 @@ function petPayload(st, status, text, session = `t3:${st.id.slice(0, 8)}`) {
     session,
     text,
     autoType: Boolean(config.autoType) && status === 'working',
-    sound: status === 'waiting' || status === 'done' || status === 'error',
+    sound: Boolean(config.sound) && (status === 'waiting' || status === 'done' || status === 'error'),
     ttlMs: status === 'waiting' ? 600_000 : status === 'done' ? 30_000 : status === 'error' ? 60_000 : 35_000,
     ts: Date.now(),
   };
