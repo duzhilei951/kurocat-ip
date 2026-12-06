@@ -1,32 +1,26 @@
-# Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+# Code Signing & Build Transparency Policy
 
 ## Scope
 
-This policy applies to official Windows binaries and installers published from the public [qianyiai/KuroCat](https://github.com/qianyiai/KuroCat) repository via GitHub Actions on GitHub-hosted runners:
+This policy covers binaries built and published from the public [**duzhilei951/kurocat-ip**](https://github.com/duzhilei951/kurocat-ip) repository via GitHub Actions (`.github/workflows/release.yml`):
 
-- Main desktop executable (`KuroCat.exe`)
+- Portable Windows executable (`KuroCat.exe` / `KuroCat-*-windows-x64.exe`)
 - Windows NSIS installer (`KuroCat-*-x64-setup.exe`)
+- macOS Universal builds (`.dmg` / `.app.tar.gz`)
+- Linux & Kylin / LoongArch64 packages (`.deb` / `.AppImage` / `.tar.gz`)
 
-Only binaries built directly from source code in this repository are submitted for signing.
+---
 
-## Team Roles
+## Signing Status
 
-- **Authors / Committers**: [@qianyiai](https://github.com/qianyiai) (Aozhou Hao) and external open-source contributors via reviewed pull requests.
-- **Reviewers**: [@qianyiai](https://github.com/qianyiai) (Aozhou Hao) — reviews all code changes and community pull requests before merging to `main`.
-- **Approvers**: [@qianyiai](https://github.com/qianyiai) (Aozhou Hao) — reviews and approves release signing requests in SignPath.
+- Public open-source builds in `duzhilei951/kurocat-ip` are compiled transparently from source on GitHub-hosted runners (`windows-latest`, `macos-latest`, `ubuntu-22.04`).
+- By default, Windows releases are **unsigned** (no commercial EV certificate) unless SignPath / organization signing secrets (`SIGNPATH_API_TOKEN` + `SIGNPATH_RELEASE_ENABLED=true`) are configured by the repository maintainer, in which case free open-source signing by [SignPath.io](https://signpath.io/) / [SignPath Foundation](https://signpath.org/) can be enabled via `release.yml`.
+- macOS builds fall back cleanly to ad-hoc signing (`scripts/macos-codesign.sh`) unless `MACOS_SIGNING_CERT_P12_BASE64` and `MACOS_SIGNING_CERT_PASSWORD` repository secrets are configured.
 
-## Build & Release Security
+---
 
-- All signed Windows releases are built exclusively on GitHub-hosted runners via [`.github/workflows/release.yml`](.github/workflows/release.yml).
-- Production signing requests (`release-signing`) enforce SignPath Trusted Build System (`GitHub.com`) origin verification against `https://github.com/qianyiai/KuroCat.git`.
-- Local developer builds are never signed with the SignPath Foundation production certificate.
+## Privacy & Local-First Commitments
 
-## Privacy Policy
-
-KuroCat is a local-first, free, open-source desktop companion:
-
-- **No keystroke logging or transmission**: Global keyboard/mouse hooks are used solely in memory to drive on-screen pet animations and are never recorded to disk or transmitted over the network.
-- **Automatic Password Privacy Guard**: When a password input field is focused, keystrokes are suppressed directly in the native Rust layer before reaching the UI or local OBS preview.
-- **No hidden network reporting**: KuroCat does not send personal data or usage telemetry to external servers without explicit user action (such as checking for updates via the public release manifest).
+- **No keystroke logging or transmission**: Global keyboard/mouse hooks exist only to animate the desktop pet in memory.
+- **Automatic Password Privacy Guard**: Password input fields trigger immediate native-layer suppression and eye-covering animation.
+- **No silent telemetry**: Network requests occur only on explicit user action or periodic version checks against `https://api.github.com/repos/duzhilei951/kurocat-ip/releases/latest`.

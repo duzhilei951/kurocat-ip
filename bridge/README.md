@@ -1,37 +1,51 @@
-# KuroCat · T3 Code 统一进度桥
+# KuroCat-IP · 多源 AI 零 Token 进度桥 (`bridge`)
 
-把 T3 Code 里所有内核（Claude Code / Codex / OpenCode / Antigravity / Cursor 等）的线程状态，统一推给 KuroCat 桌面宠物。
+将 **T3 Code**（含 Antigravity / Claude Code / Codex / OpenCode 等多线程）与 **Cherry Studio** 的实时运行状态，以**零 Token 消耗**自动同步给 KuroCat-IP 桌面宠物气泡。
 
 ## 数据源
 
-- **主通道**：T3 Code 的 MCP Events（`thread.run_settled` / `thread.needs_input` / `thread.input_resolved` / `pr.watch_wake`）。
-- **兜底/种子**：`t3 thread list --json` / `t3_thread_list` 每 2 秒快照一次，覆盖所有 provider 的归一化 `status`。
-- **鉴权**：启动时执行 `t3 auth session issue --subject mcp-client --scope orchestration:read --ttl 30d --token-only`，只申请只读权限；令牌缓存在 `%APPDATA%\kurocat-ip\t3-token.json`，24 小时后或 401 时重签。
+1. **T3 Code 通道**
+   - **主通道**：T3 Code MCP Events（`thread.run_settled` / `thread.needs_input` / `thread.input_resolved` / `pr.watch_wake`）。
+   - **快照兜底**：每 2 秒拉取一次 `t3_thread_list` / `t3 thread list --json`。
+   - **只读鉴权**：启动时通过 `t3 auth session issue --subject mcp-client --scope orchestration:read --ttl 30d --token-only` 获取只读令牌并缓存在 `%APPDATA%\kurocat-ip\t3-token.json`。
+2. **Cherry Studio 零 Token 日志监听（`v5.2.0` 新增）**
+   - 自动增量读取 `%APPDATA%\CherryStudio\logs\app.*.log`（macOS：`~/Library/Application Support/CherryStudio/logs`，Linux：`~/.config/CherryStudio/logs`）。
+   - 仅从文件尾部增量读取新日志（不会重放历史对话），识别 `Starting streaming message`、`streamText started`、`Message completed` 与异常状态码，并带 60 秒失联自动退场看门狗。
+   - **独立隔离**：即使电脑里未开启 T3 Code，Cherry Studio 气泡也独立存活。
 
-## 运行
+## 运行与配置
 
-```powershell
+```bash
 node bridge/bridge.mjs
 ```
 
-后台隐藏运行：双击或把 `start-bridge.vbs` 放进
-`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`。
+Windows 开机静默启动：双击 [start-bridge.vbs](./start-bridge.vbs) 或将其放入 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`。
+
+### `bridge/bridge.config.json` 主要配置项
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `kurocatUrl` | `http://127.0.0.1:27420/agent/event` | KuroCat-IP 事件接收地址 |
+| `lockPort` | `27429` | 本机回环单实例锁端口，防止重复启动多实例互相打架（设 `0` 可关闭） |
+| `cherryStudio` | `true` | 是否开启 Cherry Studio 日志监听 |
+| `showDone` | `true` | 任务完成时是否显示短暂完成气泡（`false` 时直接静默回到 idle） |
+| `doneDisplayMs` | `12000` | 完成/异常气泡展示毫秒数，到期后自动退场且不重复复活 |
+| `maxBubbles` | `4` | 同时展示的最大气泡数；超出时保留前 3 个并发起汇总条 |
+| `autoType` | `false` | AI 工作时是否连带触发桌宠自动敲键盘动画 |
+| `sound` | `false` | `waiting` / `done` / `error` 时是否播放提示音 |
 
 ## 状态映射
 
-| T3 状态/事件 | KuroCat |
-|---|---|
-| running / starting / preparing / queued | working（仅显示状态气泡，不自动敲键盘；如需开启可在 `bridge.config.json` 设 `"autoType": true`） |
-| waiting / thread.needs_input | waiting（默认静音，可在 `bridge.config.json` 设 `"sound": true` 开启提示音） |
-| thread.input_resolved | working |
-| completed | done（默认静音） |
-| failed / rolled_back | error（默认静音） |
-| interrupted / cancelled | idle |
+- `working`：运行中 / 流式回复中
+- `waiting`：等待用户确认或输入
+- `done`：任务完成（到达 `doneDisplayMs` 后自动退场，记录 `finishedRunId` 防止后续快照重放）
+- `error`：运行失败或请求异常（`HTTP >= 400`）
+- `idle`：取消、打断或超时失联
 
-同一线程用 `t3:<threadId 前 8 位>` 作为气泡会话；超过 4 个活跃线程时，前 3 个单独显示，第 4 个显示合并摘要。
+桌面气泡会结合前端标签过滤规则自动隐藏 `t3:`、`opencode:`、`cherry:` 等机器会话前缀，直接展示简洁客户端名称与任务标题。
 
-## 限制
+## 单元测试
 
-- MCP Events 是 T3 Code 当前的扩展协议（2026-07-28），T3 升级后可能变化；CLI 快照会自动兜底。
-- CLI 快照只提供线程级状态，不提供「当前正在用哪个工具」；需要工具级细节时要改用 T3 内部 WS（风险更高，未启用）。
-- 桥只读 T3，不启动/停止/修改任何线程。
+```bash
+node --test scripts/test-t3-bridge.mjs
+```

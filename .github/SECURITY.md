@@ -1,45 +1,27 @@
 # Security Policy & Official Distribution Channels
 
-## Official Distribution Channels (ONLY Trusted Sources)
+## Official Distribution Channels
 
-KuroCat is developed and maintained exclusively by **Qianyi (`@qianyiai`)**. Only the following distribution channels are official:
+**KuroCat-IP** (`duzhilei951/kurocat-ip`) is an open-source, MIT-licensed desktop companion maintained at:
 
-1. **Official Website & Verified CDN**: `https://kurocat.org/` (Downloads & SHA-256: `https://kurocat.org/download/`)
-2. **Official Quark Cloud Mirror (China — Win / macOS / Android)**: `https://pan.quark.cn/s/673684ea4103` (folder `KuroCat 谦一_官方`, share code `/~f3813cZv6O~:/`)
-3. **Official GitHub Repository & Releases**: `https://github.com/qianyiai/KuroCat`
-4. **Official macOS Homebrew Tap**: `https://github.com/qianyiai/homebrew-tap` (`brew install --cask qianyiai/tap/kurocat`)
+- **GitHub Repository & Releases (ONLY Official Channel)**: <https://github.com/duzhilei951/kurocat-ip/releases>
+- **Standalone Companion Skill Repository**: <https://github.com/duzhilei951/kurocat-avatar-maker>
 
-Every official release publishes 64-character **SHA-256 checksums** on both GitHub Releases and `https://kurocat.org/download/`.
+There are no third-party download mirrors, paid editions, or unrelated external domains associated with `duzhilei951/kurocat-ip`.
 
 ---
 
-## Active Security Advisory: Impersonation & Suspected Malware Site (`kurocat.net`)
+## Built-in Privacy & Local-First Guarantees
 
-**Date Published**: 2026-11-26  
-**Advisory URL**: https://kurocat.org/en/security/ (中文: https://kurocat.org/security/)
+1. **Zero Keystroke Logging or Cloud Telemetry**: Global keyboard and mouse listeners operate strictly in local memory solely to animate the desktop pet and are never written to disk or transmitted over the network.
+2. **Password Input Privacy Guard**: When a password field is focused, keystrokes are suppressed in the native layer and the pet covers its eyes.
+3. **Dedicated Self-Updater**: Starting in `v5.2.0`, the built-in update checker queries only `https://api.github.com/repos/duzhilei951/kurocat-ip/releases/latest` (and verifies SHA-256 checksums when provided by GitHub Releases) so binaries from this repository are never overwritten by external sources.
+4. **Safe `.bak` Hook Merging**: The Multi-Agent Hub creates timestamped `.bak` backups before editing supported AI client configuration files and refuses to overwrite symlinked paths or non-standard JSONC configs.
 
-We have identified an unaffiliated impersonation website (**`kurocat.net`**, registered 2026-11-24 via NameSilo, proxied via Cloudflare) spoofing the official KuroCat website and distributing an unauthorized, heavily padded Windows archive directly from its own server while linking other platforms to our real GitHub repository as a decoy.
+---
 
-### Indicators of Compromise (IoCs)
+## Reporting Security Issues
 
-- **Fake Website**: `https://kurocat.net/` · `https://kurocat.net/downloads.html`
-- **Unauthorized Payload URL**: `https://kurocat.net/KuroCat.v5.1.0.zip`
-- **Archive Size**: `67,371,456` bytes (`64.25 MB`)
-- **Archive SHA-256**: `19ad10c48a7448584f1d00aa086f52b38231bacd659f04e83d3cefc60209796d`
-- **Suspicious Contents Inside Archive**:
-  - `KuroCat.v5.1.0/KuroCat.exe` (`37,666,577` bytes / `35.92 MB`, CRC32 `0e67ba17`) — **NOT an official KuroCat binary** (official `v5.1.0` Windows 10/11 NSIS installer is `KuroCat-5.1.0-x64-setup.exe`, `2,265,943` bytes / `2.16 MB`, SHA-256 `c9d49aeab4b6433cfd2ad10e6032e8b47819f50bbba39dc7133c021d50a01f9f`; official `v5.1.2` installer is `2.23 MB`).
-  - `KuroCat.v5.1.0/bin/resources.pak` (`50,331,648` bytes = exact `48.00 MiB`, STORED uncompressed) — **does not exist in KuroCat**; classic scanner/AV size-evasion padding.
-  - `KuroCat.v5.1.0/bin/versions.dat` (`2,097,152` bytes = exact `2.00 MiB`, STORED uncompressed) — **does not exist in KuroCat**.
-  - `KuroCat.v5.1.0/config.ini`, `docs/usage.txt` — **do not exist in KuroCat**.
+If you discover a security vulnerability (for example in `.kcat` archive validation, hook file merging, or local HTTP/MCP endpoints), please report it responsibly via [GitHub Issues](https://github.com/duzhilei951/kurocat-ip/issues) or GitHub Private Vulnerability Reporting on `duzhilei951/kurocat-ip`.
 
-### If You Downloaded or Executed Files from `kurocat.net`
-
-1. **Disconnect the affected Windows PC from the internet** immediately.
-2. **Delete the downloaded ZIP and extracted `KuroCat.v5.1.0` folder**.
-3. Run a full offline/deep scan with **Windows Defender (Microsoft Defender Offline)** and a reputable second-opinion scanner (e.g., Malwarebytes).
-4. **From a separate, clean device**, rotate passwords, sign out active browser sessions, and revoke API tokens / SSH keys / crypto wallets that were stored in browsers or locally on the affected machine.
-5. Reinstall KuroCat **only** from `https://kurocat.org/download/` or `https://github.com/qianyiai/KuroCat/releases` and verify the SHA-256 hash before running.
-
-## Reporting Security Issues or Impersonation Sites
-
-Please report vulnerabilities or fake distribution domains via [GitHub Issues](https://github.com/qianyiai/KuroCat/issues) or GitHub Private Vulnerability Reporting on `qianyiai/KuroCat`.
+*(Note: For historical context, the upstream project `qianyiai/KuroCat` also published an advisory regarding an unrelated impersonation site `kurocat.net`.)*
