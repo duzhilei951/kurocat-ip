@@ -8,10 +8,15 @@ import { fileURLToPath } from 'node:url';
 const execFileAsync = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOME = os.homedir();
+const IS_WIN = process.platform === 'win32';
 const T3_HOME = process.env.T3CODE_HOME || path.join(HOME, '.t3');
-const T3_CMD = path.join(T3_HOME, 'bin', 't3.cmd');
+const T3_CMD = path.join(T3_HOME, 'bin', IS_WIN ? 't3.cmd' : 't3');
 const RUNTIME_FILE = path.join(T3_HOME, 'userdata', 'server-runtime.json');
-const APP_DATA = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
+const APP_DATA = process.env.APPDATA || (
+  process.platform === 'darwin'
+    ? path.join(HOME, 'Library', 'Application Support')
+    : process.env.XDG_CONFIG_HOME || path.join(HOME, '.config')
+);
 const TOKEN_FILE = path.join(APP_DATA, 'kurocat-ip', 't3-token.json');
 const LOG_FILE = path.join(HERE, 'bridge.log');
 
@@ -29,7 +34,7 @@ const config = {
 const events = ['thread.run_settled', 'thread.needs_input', 'thread.input_resolved', 'pr.watch_wake'];
 const cursors = new Map();
 const states = new Map();
-const visible = new Map(); // session -> { status, at }
+const visible = new Map(); // session -> { status, text, at, provider }
 let token = null;
 let tokenIssuedAt = 0;
 let origin = null;
@@ -60,11 +65,14 @@ function log(msg) {
 }
 
 async function execT3(args, timeout = 20000, visible = false) {
-  const { stdout } = await execFileAsync(
-    process.env.ComSpec || 'cmd.exe',
-    ['/c', T3_CMD, ...args],
-    { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout, windowsHide: !visible },
-  );
+  const cmd = IS_WIN ? (process.env.ComSpec || 'cmd.exe') : T3_CMD;
+  const cmdArgs = IS_WIN ? ['/c', T3_CMD, ...args] : args;
+  const { stdout } = await execFileAsync(cmd, cmdArgs, {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    timeout,
+    windowsHide: !visible,
+  });
   return stdout;
 }
 
@@ -237,8 +245,11 @@ function statusFromSnapshot(status) {
   }
 }
 
-function upsertState(threadId, patch = {}) {
-  let st = states.get(threadId);
+const DONE_RETIRE_MS = 12_000;
+const STALE_IDLE_PRUNE_MS = 600_000;
+
+function upsertState(threadId, patch = {}, stateMap = states) {
+  let st = stateMap.get(threadId);
   if (!st) {
     st = {
       id: threadId,
@@ -249,11 +260,156 @@ function upsertState(threadId, patch = {}) {
       lastSentAt: 0,
       doneAt: 0,
       seen: false,
+      suppressDone: false,
+      finishedRunId: null,
+      latestRunId: null,
+      pendingRunIdSync: false,
+      settled: false,
+      lastSeenAt: 0,
     };
-    states.set(threadId, st);
+    stateMap.set(threadId, st);
   }
   Object.assign(st, patch);
   return st;
+}
+
+function applySnapshotThreads(list, now = Date.now(), stateMap = states) {
+  const seen = new Set();
+
+  for (const t of list) {
+    if (!t?.threadId) continue;
+    const id = t.threadId;
+    seen.add(id);
+    const st = stateMap.get(id);
+    const rawStatus = statusFromSnapshot(t.status);
+    const isSettled = Boolean(t.settled);
+    const effectiveStatus = isSettled && rawStatus !== 'working' ? 'idle' : rawStatus;
+    const runId = t.latestRunId || null;
+    const metaPatch = {
+      title: String(t.title || 'T3 thread').slice(0, 48),
+      provider: providerName(t.providerInstanceId),
+      updatedAt: t.updatedAt || new Date(now).toISOString(),
+      settled: isSettled,
+      lastSeenAt: now,
+    };
+
+    if (!st) {
+      // On first sight, only announce active threads; do not replay old done/error/settled.
+      const fresh = upsertState(id, { ...metaPatch, latestRunId: runId }, stateMap);
+      if (['done', 'error', 'idle'].includes(effectiveStatus)) {
+        fresh.status = 'idle';
+        fresh.lastSentStatus = 'idle';
+        fresh.doneAt = 0;
+        fresh.suppressDone = true;
+        fresh.finishedRunId = runId;
+      } else {
+        fresh.status = effectiveStatus;
+        fresh.lastSentStatus = null;
+        fresh.doneAt = 0;
+        fresh.suppressDone = false;
+        fresh.finishedRunId = null;
+      }
+      continue;
+    }
+
+    Object.assign(st, metaPatch);
+
+    if (st.pendingRunIdSync) {
+      st.pendingRunIdSync = false;
+      if (runId) {
+        st.latestRunId = runId;
+        if (st.suppressDone && st.status === 'idle') {
+          st.finishedRunId = runId;
+        }
+      }
+    }
+
+    if (effectiveStatus === 'working' || effectiveStatus === 'waiting') {
+      st.suppressDone = false;
+      st.finishedRunId = null;
+      st.doneAt = 0;
+      st.status = effectiveStatus;
+      if (runId) st.latestRunId = runId;
+      continue;
+    }
+
+    if (effectiveStatus === 'idle') {
+      st.status = 'idle';
+      st.doneAt = 0;
+      st.suppressDone = true;
+      if (runId) {
+        st.latestRunId = runId;
+        st.finishedRunId = runId;
+      }
+      continue;
+    }
+
+    // effectiveStatus is 'done' or 'error'.
+    const hasNewCompletedRun = Boolean(runId && st.finishedRunId && runId !== st.finishedRunId);
+    if (st.suppressDone && !hasNewCompletedRun) {
+      st.status = 'idle';
+      st.doneAt = 0;
+      if (runId) st.latestRunId = runId;
+      continue;
+    }
+
+    if (st.status !== effectiveStatus) {
+      st.suppressDone = false;
+      st.finishedRunId = null;
+      st.status = effectiveStatus;
+      st.doneAt = now;
+    }
+    if (runId) st.latestRunId = runId;
+  }
+
+  for (const [id, st] of stateMap) {
+    if (!seen.has(id)) {
+      if (!['done', 'error'].includes(st.status)) {
+        st.status = 'idle';
+        st.suppressDone = true;
+      }
+      if (st.status === 'idle' && now - (st.lastSeenAt || 0) > STALE_IDLE_PRUNE_MS) {
+        stateMap.delete(id);
+      }
+    }
+  }
+}
+
+function retireExpired(now = Date.now(), stateMap = states) {
+  for (const st of stateMap.values()) {
+    if ((st.status === 'done' || st.status === 'error') && st.doneAt && now - st.doneAt >= DONE_RETIRE_MS) {
+      st.status = 'idle';
+      st.doneAt = 0;
+      st.suppressDone = true;
+      if (st.latestRunId) st.finishedRunId = st.latestRunId;
+    }
+  }
+}
+
+function buildDesiredBubbles(now = Date.now(), stateMap = states, maxBubbles = config.maxBubbles) {
+  const active = [...stateMap.values()]
+    .filter((s) => ['working', 'waiting', 'error', 'done'].includes(s.status))
+    .filter((s) => !['done', 'error'].includes(s.status) || (s.doneAt > 0 && now - s.doneAt < DONE_RETIRE_MS))
+    .sort((a, b) => (STATUS_RANK[a.status] - STATUS_RANK[b.status]) || (b.eventAt || 0) - (a.eventAt || 0));
+
+  const desired = new Map();
+  if (active.length <= maxBubbles) {
+    for (const st of active.slice(0, maxBubbles)) {
+      desired.set(`t3:${st.id.slice(0, 8)}`, { st, status: st.status, text: st.title, session: `t3:${st.id.slice(0, 8)}` });
+    }
+  } else {
+    for (const st of active.slice(0, maxBubbles - 1)) {
+      desired.set(`t3:${st.id.slice(0, 8)}`, { st, status: st.status, text: st.title, session: `t3:${st.id.slice(0, 8)}` });
+    }
+    const top = active[0];
+    desired.set('t3:merged', {
+      st: { id: 'merged', provider: 'T3' },
+      status: top.status,
+      text: `T3 · ${active.length} 个线程进行中`,
+      session: 't3:merged',
+    });
+  }
+  return desired;
 }
 
 async function snapshot() {
@@ -276,55 +432,9 @@ async function snapshot() {
       if (start < 0) return;
       list = JSON.parse(out.slice(start));
     }
-    lastT3AliveAt = Date.now();
-    const seen = new Set();
-
-    for (const t of list) {
-      if (!t?.threadId) continue;
-      const id = t.threadId;
-      seen.add(id);
-      const st = states.get(id);
-      const status = statusFromSnapshot(t.status);
-      const patch = {
-        title: String(t.title || 'T3 thread').slice(0, 48),
-        provider: providerName(t.providerInstanceId),
-        status,
-        updatedAt: t.updatedAt || new Date().toISOString(),
-        latestRunId: t.latestRunId || null,
-      };
-      if (!st) {
-        // On first sight, only announce active threads; do not replay old done/error.
-        const fresh = upsertState(id, patch);
-        if (['done', 'error', 'idle'].includes(status)) {
-          fresh.status = 'idle';
-          fresh.lastSentStatus = 'idle';
-          fresh.doneAt = 0;
-          fresh.suppressDone = true;
-        } else {
-          fresh.lastSentStatus = null;
-          fresh.doneAt = 0;
-          fresh.suppressDone = false;
-        }
-      } else if (st.status !== status) {
-        if (st.suppressDone && ['done', 'error', 'idle'].includes(status)) {
-          st.status = 'idle';
-          continue;
-        }
-        const now = Date.now();
-        if (['working', 'waiting'].includes(status)) st.suppressDone = false;
-        st.status = status;
-        if (status === 'done' || status === 'error') st.doneAt = now;
-        if (status === 'idle') st.doneAt = 0;
-      } else {
-        Object.assign(st, patch, { status });
-      }
-    }
-
-    for (const [id, st] of states) {
-      if (!seen.has(id) && !['done', 'error'].includes(st.status)) {
-        st.status = 'idle';
-      }
-    }
+    const now = Date.now();
+    lastT3AliveAt = now;
+    applySnapshotThreads(list, now, states);
   } catch (err) {
     loadOrigin();
     if (Date.now() - lastPollErrorAt > 30_000) {
@@ -336,30 +446,48 @@ async function snapshot() {
   }
 }
 
-function handleEvent(name, ev) {
+function handleEvent(name, ev, stateMap = states, now = Date.now()) {
   const d = ev?.data || {};
   const threadId = d.threadId;
   if (!threadId) return;
   const eventTs = Date.parse(ev?.timestamp || d.occurredAt || '');
   if (Number.isFinite(eventTs) && eventTs < BRIDGE_START - 2000) return;
   const st = upsertState(threadId, {
-    title: (states.get(threadId)?.title || 'T3 thread').slice(0, 48),
-  });
-  st.suppressDone = false;
-  const now = Date.now();
+    title: (stateMap.get(threadId)?.title || 'T3 thread').slice(0, 48),
+    lastSeenAt: now,
+  }, stateMap);
   if (name === 'thread.run_settled') {
+    const evRunId = d.runId || null;
+    if (evRunId && st.finishedRunId && evRunId === st.finishedRunId) {
+      return;
+    }
     const outcome = String(d.outcome || '').toLowerCase();
+    st.suppressDone = false;
+    st.finishedRunId = null;
     st.status = outcome === 'completed' ? 'done' : outcome === 'failed' ? 'error' : 'idle';
-    if (st.status === 'done' || st.status === 'error') st.doneAt = now;
+    st.doneAt = (st.status === 'done' || st.status === 'error') ? now : 0;
+    if (st.status === 'idle') st.suppressDone = true;
+    if (evRunId) {
+      st.latestRunId = evRunId;
+      st.pendingRunIdSync = false;
+    } else {
+      st.pendingRunIdSync = true;
+    }
   } else if (name === 'thread.needs_input') {
+    st.suppressDone = false;
+    st.finishedRunId = null;
     st.status = 'waiting';
     st.doneAt = 0;
   } else if (name === 'thread.input_resolved') {
+    st.suppressDone = false;
+    st.finishedRunId = null;
     st.status = 'working';
     st.doneAt = 0;
   } else if (name === 'pr.watch_wake') {
+    st.suppressDone = false;
+    st.finishedRunId = null;
     st.status = d.watchEnded ? 'done' : 'working';
-    if (st.status === 'done') st.doneAt = now;
+    st.doneAt = st.status === 'done' ? now : 0;
   }
   st.eventAt = now;
   lastT3AliveAt = now;
@@ -396,61 +524,32 @@ function petPayload(st, status, text, session = `t3:${st.id.slice(0, 8)}`) {
     text,
     autoType: Boolean(config.autoType) && status === 'working',
     sound: Boolean(config.sound) && (status === 'waiting' || status === 'done' || status === 'error'),
-    ttlMs: status === 'waiting' ? 600_000 : status === 'done' ? 30_000 : status === 'error' ? 60_000 : 35_000,
+    ttlMs: status === 'waiting' ? 600_000 : status === 'done' ? 15_000 : status === 'error' ? 18_000 : 35_000,
     ts: Date.now(),
   };
 }
 
-async function flush() {
-  const now = Date.now();
-  const active = [...states.values()]
-    .filter((s) => ['working', 'waiting', 'error', 'done'].includes(s.status))
-    .filter((s) => !['done', 'error'].includes(s.status) || (s.doneAt > 0 && now - s.doneAt < 12_000))
-    .sort((a, b) => (STATUS_RANK[a.status] - STATUS_RANK[b.status]) || (b.eventAt || 0) - (a.eventAt || 0));
+async function flush(now = Date.now(), stateMap = states, visibleMap = visible, sender = sendKurocat) {
+  const desired = buildDesiredBubbles(now, stateMap, config.maxBubbles);
+  retireExpired(now, stateMap);
 
-  // Retire done/error bubbles after 12s.
-  for (const st of states.values()) {
-    if ((st.status === 'done' || st.status === 'error') && st.doneAt && now - st.doneAt >= 12_000) {
-      st.status = 'idle';
-      st.doneAt = 0;
-    }
-  }
-
-  const desired = new Map();
-  if (active.length <= config.maxBubbles) {
-    for (const st of active.slice(0, config.maxBubbles)) {
-      desired.set(`t3:${st.id.slice(0, 8)}`, { st, status: st.status, text: st.title, session: `t3:${st.id.slice(0, 8)}` });
-    }
-  } else {
-    for (const st of active.slice(0, config.maxBubbles - 1)) {
-      desired.set(`t3:${st.id.slice(0, 8)}`, { st, status: st.status, text: st.title, session: `t3:${st.id.slice(0, 8)}` });
-    }
-    const top = active[0];
-    desired.set('t3:merged', {
-      st: { id: 'merged', provider: 'T3' },
-      status: top.status,
-      text: `T3 · ${active.length} 个线程进行中`,
-      session: 't3:merged',
-    });
-  }
-
-  for (const [session, v] of visible) {
+  for (const [session, v] of visibleMap) {
     if (!desired.has(session)) {
-      await sendKurocat({
+      await sender({
         kind: 'status', status: 'idle', source: v.provider || 'T3', session,
         text: '', autoType: false, sound: false, ttlMs: 4000, ts: Date.now(),
       });
-      visible.delete(session);
+      visibleMap.delete(session);
     }
   }
 
   for (const [session, v] of desired) {
-    const prev = visible.get(session);
-    const changed = !prev || prev.status !== v.status;
+    const prev = visibleMap.get(session);
+    const changed = !prev || prev.status !== v.status || prev.text !== v.text;
     const heartbeat = prev && ['working', 'waiting'].includes(v.status) && now - prev.at > 15_000;
     if (changed || heartbeat) {
-      const ok = await sendKurocat(petPayload(v.st, v.status, v.text, session));
-      if (ok) visible.set(session, { status: v.status, at: now, provider: v.st.provider });
+      const ok = await sender(petPayload(v.st, v.status, v.text, session));
+      if (ok) visibleMap.set(session, { status: v.status, text: v.text, at: now, provider: v.st.provider });
     }
   }
 }
@@ -489,7 +588,23 @@ async function main() {
   process.on('SIGTERM', () => { log('bridge stopping'); process.exit(0); });
 }
 
-main().catch((err) => {
-  log(`fatal: ${err.stack || err.message}`);
-  process.exit(1);
-});
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isEntry) {
+  main().catch((err) => {
+    log(`fatal: ${err.stack || err.message}`);
+    process.exit(1);
+  });
+}
+
+export {
+  DONE_RETIRE_MS,
+  STALE_IDLE_PRUNE_MS,
+  applySnapshotThreads,
+  buildDesiredBubbles,
+  flush,
+  handleEvent,
+  petPayload,
+  retireExpired,
+  statusFromSnapshot,
+  upsertState,
+};
