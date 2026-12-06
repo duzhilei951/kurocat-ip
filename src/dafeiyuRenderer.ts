@@ -22,6 +22,34 @@ import {
 export type SpriteCharacterId = string;
 type ArmStyle = 'sailor' | 'striped_overall' | 'toddler_short' | 'solid_sleeve' | 'paw';
 
+function safeRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const maybeRound = (ctx as CanvasRenderingContext2D & {
+    roundRect?: (x: number, y: number, w: number, h: number, radii?: number) => void;
+  }).roundRect;
+  if (typeof maybeRound === 'function') {
+    maybeRound.call(ctx, x, y, w, h, r);
+    return;
+  }
+  const cr = Math.max(0, Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5));
+  ctx.moveTo(x + cr, y);
+  ctx.lineTo(x + w - cr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + cr);
+  ctx.lineTo(x + w, y + h - cr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - cr, y + h);
+  ctx.lineTo(x + cr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - cr);
+  ctx.lineTo(x, y + cr);
+  ctx.quadraticCurveTo(x, y, x + cr, y);
+  ctx.closePath();
+}
+
 export interface DaFeiYuLayout {
   logicalW: number;
   kbCenterX: number;
@@ -2023,7 +2051,7 @@ export class DaFeiYuRenderer {
         ctx.strokeStyle = prof.sleeveOutlineColor;
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.roundRect(-rCuff - 0.5, -3.5, (rCuff + 0.5) * 2, 7.0, 3.5);
+        safeRoundRect(ctx, -rCuff - 0.5, -3.5, (rCuff + 0.5) * 2, 7.0, 3.5);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
@@ -2328,13 +2356,13 @@ export class DaFeiYuRenderer {
         ctx.strokeStyle = prof.sleeveOutlineColor;
         ctx.lineWidth = 2.0;
         ctx.beginPath();
-        ctx.roundRect(-18, -9.5, 24, 19, 4);
+        safeRoundRect(ctx, -18, -9.5, 24, 19, 4);
         ctx.fill();
         ctx.stroke();
         if (style !== 'paw') {
           ctx.fillStyle = prof.sleeveCuffColor;
           ctx.beginPath();
-          ctx.roundRect(2, -10.2, 6, 20.4, 3);
+          safeRoundRect(ctx, 2, -10.2, 6, 20.4, 3);
           ctx.fill();
           ctx.stroke();
         }
@@ -2343,7 +2371,7 @@ export class DaFeiYuRenderer {
         ctx.strokeStyle = prof.skinOutlineColor;
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.roundRect(-18, -8.2, 26, 16.4, 6);
+        safeRoundRect(ctx, -18, -8.2, 26, 16.4, 6);
         ctx.fill();
         ctx.stroke();
       }

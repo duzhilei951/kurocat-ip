@@ -20,9 +20,10 @@
 
   <p>
     <a href="#features"><strong>✨ 核心特性</strong></a> &nbsp;·&nbsp;
+    <a href="#route"><strong>🧭 路线定位与差异</strong></a> &nbsp;·&nbsp;
     <a href="#avatar-kcat"><strong>🎨 零编译换装 &amp; .kcat</strong></a> &nbsp;·&nbsp;
     <a href="#agent-hub"><strong>🤖 多 AI 伴侣接入</strong></a> &nbsp;·&nbsp;
-    <a href="#download"><strong>📥 下载安装 (v5.2.0)</strong></a> &nbsp;·&nbsp;
+    <a href="#download"><strong>📥 下载安装 (v5.2.1)</strong></a> &nbsp;·&nbsp;
     <a href="./BUILD.md"><strong>🛠️ 源码构建指南</strong></a> &nbsp;·&nbsp;
     <a href="#acknowledgements"><strong>🙏 致谢与协议</strong></a>
   </p>
@@ -32,15 +33,21 @@
 
 ## 🎯 项目简介
 
-**KuroCat-IP**（[`duzhilei951/kurocat-ip`](https://github.com/duzhilei951/kurocat-ip)）是一个面向**桌面 IP 化定制**与**多 AI 助手工作流陪伴**持续演进的开源桌面宠物项目（基于 MIT 协议衍生扩展，致谢详见[文末致谢](#acknowledgements)）。
+**KuroCat-IP**（[`duzhilei951/kurocat-ip`](https://github.com/duzhilei951/kurocat-ip)）是一个围绕 **「全自定义非猫桌面 IP 工坊」** 与 **「多 AI 智能体统一任务感知」** 独立演进的开源桌面宠物项目（基于 MIT 协议衍生扩展，致谢详见[文末致谢](#acknowledgements)）。
 
-相比传统桌宠或单一编辑器插件，KuroCat-IP 重点解决三个真实痛点：
-1. **想把自己的 IP / 宠物 / 照片搬上桌面，但不会配置 Rust / Node 编译环境？**  
-   → 配套开源 AI 技能 [`kurocat-avatar-maker`](./skills/kurocat-avatar-maker/README.md) 对话即可生成表情精灵包，并支持标准 **`.kcat` 单文件包导出与一键导入**——作者做好后导出 `.kcat`，其他人只需双击打开软件点一下「导入」即可换装。
-2. **电脑里同时用 T3 Code、Cherry Studio、Antigravity、Claude Code、Codex、Cursor 等多个 AI 工具，配置烦、气泡乱？**  
-   → 内置 **「本机 AI 客户端一键扫描接入中心」** + **后台零 Token 桥接器**（[`bridge/bridge.mjs`](./bridge/README.md)），自动备份并合并配置，气泡自动过滤 `t3:` / `opencode:` / `cherry:` 等机器长 ID，只展示清晰可读的客户端名称与任务标题。
-3. **衍生版软件升级会误拉原仓库包、把自定义角色和改造功能覆盖掉？**  
-   → 从 `v5.2.0` 起，软件内置的检查更新与静默安装通道已完全独立指向 **`duzhilei951/kurocat-ip`**，持续随本仓库同步迭代。
+<a id="route"></a>
+
+### 🧭 路线定位：与原版项目的核心差异
+
+在持续吸收底层**通用性能优化**（0-FPS 深睡、锁屏冻结回收、WebView2 ~76MB 内存瘦身、Windows 被动 Raw Input、CAD/3D 切片器 30 FPS 节能、菜单防浏览器右键及 WebKit `roundRect` 渲染兼容等）的同时，**KuroCat-IP 选择了一条与上游截然不同的发展路线**：
+
+| 对比维度 | 上游原版 (`qianyiai/KuroCat`) | 本项目 **KuroCat-IP (`duzhilei951/kurocat-ip`)** |
+| --- | --- | --- |
+| **产品主线** | **官方猫 / 蛙 + 皮肤广场 + 饰品衣橱路线**：围绕内置猫/蛙骨架换部件贴图、戴帽子/饰品、逛官网广场 | **全自定义 IP 角色工坊 + 多 AI 智能体中控路线**：不限物种骨架，人人用 AI 造角色、`.kcat` 本地分享、一键接管桌面全部 AI 助手 |
+| **角色扩展形态** | 依托猫体 7 部位拆分骨架或官方配置换装 | **整身无骨架束缚精灵引擎**：小企鹅、小懒羊、二次元立绘、盲盒公仔**无需拆成猫耳猫尾**，直接动态敲键盘、握鼠标、遮眼偷看 |
+| **创作与分享门槛** | 需手工准备 7 部位切图或依赖官网皮肤广场托管 | **AI Skill 对话出图 + `.kcat` 去中心化包**：发照片给 [`kurocat-avatar-maker`](./skills/kurocat-avatar-maker/README.md) 自动出图抠底打包，点「导入 .kcat」即可直接上桌 |
+| **多 AI 客户端管理** | 需复制配置说明手动接各类客户端 | **系统内「一键扫描安全接入中心」+ `bridge`**：一键接入 11+ 客户端（自动 `.bak` 备份），自带 Cherry Studio 与 T3 Code 零 Token 监听且自动隐藏机器长 ID |
+| **升级与分发** | 检查原版官网与上游仓库 | **完全独立更新源**：只检查 `duzhilei951/kurocat-ip/releases/latest`，不会与原版互相覆盖 |
 
 ---
 
@@ -55,7 +62,7 @@
 | **🤖 11+ AI 客户端扫描与接入** | 系统菜单一键扫描并安全写入 Claude Code、Codex CLI、Antigravity、Cursor、Windsurf、Gemini CLI、WorkBuddy、Qwen Code、OpenCode 插件（自动保留原有配置并生成 `.bak` 备份） | AI 编程 & 办公用户 |
 | **🌉 Cherry Studio & T3 Bridge** | [`bridge/bridge.mjs`](./bridge/README.md) 零 Token 监听 Cherry Studio 本地日志与 T3 Code 线程快照；内置单实例端口锁 (`27429`)、可配置 `showDone` 与完成态自动退场，不残留过期气泡 | Cherry Studio / T3 用户 |
 | **🔄 独立专属自动更新** | 支持 Windows 绿色便携版原子自替换与 NSIS 静默升级、SHA-256 校验，只拉取 `duzhilei951/kurocat-ip` 官方 Release | 所有用户 |
-| **🙈 隐私与桌面工程体验** | 3D/2D 双引擎、65%/98%/108%/Mac 键盘配列、系统级密码框自动捂眼、OBS 原生 Alpha 透明源（`27421/obs`）、全屏游戏/CAD 自动让路与反作弊护航 | 办公 / 游戏 / 直播用户 |
+| **⚡ 通用高性能与护航底座** | 10 分钟 0-FPS 深睡与锁屏冻结、WebView2 ~76MB 内存优化、CAD/BIM/3D 切片器 30 FPS GPU 节能、系统级密码框自动捂眼、OBS 透明源（`27421/obs`）与菜单原生防右键 | 办公 / 游戏 / 直播用户 |
 
 ---
 
@@ -116,17 +123,17 @@ KuroCat-IP 提供 **「AI 技能制作（主推）」 + 「`.kcat` 包一键导�
 
 <a id="download"></a>
 
-## 📥 下载与安装（当前最新：`v5.2.0`）
+## 📥 下载与安装（当前最新：`v5.2.1`）
 
-前往 [**GitHub Releases (Latest)**](https://github.com/duzhilei951/kurocat-ip/releases/latest) 下载对应平台产物（`v5.2.0` 全平台均通过 GitHub Actions 云端自动构建）：
+前往 [**GitHub Releases (Latest)**](https://github.com/duzhilei951/kurocat-ip/releases/latest) 下载对应平台产物（均通过 GitHub Actions 云端自动构建）：
 
 | 平台 | 文件名称 | 说明 | 下载地址 |
 | --- | --- | --- | --- |
 | **🪟 Windows 绿色免安装** | `KuroCat.exe` | 下载即用，适合直接发给朋友配合 `.kcat` 体验 | [**直链下载 `KuroCat.exe`**](https://github.com/duzhilei951/kurocat-ip/releases/latest/download/KuroCat.exe) |
-| **🪟 Windows 安装版** | `KuroCat-5.2.0-x64-setup.exe` | 标准 x64 NSIS 安装程序 | [**下载安装器**](https://github.com/duzhilei951/kurocat-ip/releases/download/v5.2.0/KuroCat-5.2.0-x64-setup.exe) |
-| **🍎 macOS Universal** | `KuroCat-v5.2.0-macos-universal.dmg` | Apple Silicon & Intel 通用镜像 | [**下载 `.dmg`**](https://github.com/duzhilei951/kurocat-ip/releases/download/v5.2.0/KuroCat-v5.2.0-macos-universal.dmg) |
-| **🐧 Linux x64 / ARM64** | `.deb` / `.AppImage` | Ubuntu 22.04+ / Debian 12+ / 飞腾 / 鲲鹏 | [**前往 Release 选择**](https://github.com/duzhilei951/kurocat-ip/releases/tag/v5.2.0) |
-| **🐉 国产信创 (麒麟 / UOS)** | `kylin-v10` / `loongarch64` | 银河麒麟 V10 SP1 / 龙芯 UOS 20 `.deb` & `.tar.gz` | [**前往 Release 选择**](https://github.com/duzhilei951/kurocat-ip/releases/tag/v5.2.0) |
+| **🪟 Windows 安装版** | `KuroCat-5.2.1-x64-setup.exe` | 标准 x64 NSIS 安装程序 | [**前往 Latest Release 下载**](https://github.com/duzhilei951/kurocat-ip/releases/latest) |
+| **🍎 macOS Universal** | `KuroCat-v5.2.1-macos-universal.dmg` | Apple Silicon & Intel 通用镜像 | [**前往 Latest Release 下载**](https://github.com/duzhilei951/kurocat-ip/releases/latest) |
+| **🐧 Linux x64 / ARM64** | `.deb` / `.AppImage` | Ubuntu 22.04+ / Debian 12+ / 飞腾 / 鲲鹏 | [**前往 Release 选择**](https://github.com/duzhilei951/kurocat-ip/releases/latest) |
+| **🐉 国产信创 (麒麟 / UOS)** | `kylin-v10` / `loongarch64` | 银河麒麟 V10 SP1 / 龙芯 UOS 20 `.deb` & `.tar.gz` | [**前往 Release 选择**](https://github.com/duzhilei951/kurocat-ip/releases/latest) |
 | **🧩 AI 捏人技能包** | `kurocat-avatar-maker.zip` | 解压放入你的 AI 客户端技能目录即可对话制图 | [**直链下载技能包**](https://github.com/duzhilei951/kurocat-ip/releases/latest/download/kurocat-avatar-maker.zip) |
 
 <details>

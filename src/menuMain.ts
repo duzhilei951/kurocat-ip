@@ -263,7 +263,7 @@ let resolvedBackendLocale: string | null = null;
 let sliderDragging = false;
 let opacitySliderDragging = false;
 let volumeSliderDragging = false;
-let currentAppVersion = '5.2.0';
+let currentAppVersion = '5.2.1';
 let cachedUpdateInfo: UpdateInfo | null = null;
 let updateBusy = false;
 let activeTab: MenuTabId = 'appearance';
@@ -2987,6 +2987,13 @@ async function bootstrap(): Promise<void> {
     const op = btn.dataset.agentOp === 'uninstall' ? 'uninstall' : 'install';
     const clientId = btn.dataset.clientId || '';
     if (clientId) void handleAgentIntegrationOp(clientId, op);
+  });
+
+  // Suppress default browser context menu outside text inputs so menu feels native.
+  window.addEventListener('contextmenu', (e) => {
+    if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+      e.preventDefault();
+    }
   });
 
   if (!inTauri) return;

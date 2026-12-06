@@ -21,32 +21,28 @@
 
 ---
 
-## 🎯 Overview
+## 🎯 Overview & Route Positioning
 
-**KuroCat-IP** ([`duzhilei951/kurocat-ip`](https://github.com/duzhilei951/kurocat-ip)) is a custom-IP and multi-agent evolution built on the MIT-licensed [`qianyiai/KuroCat`](https://github.com/qianyiai/KuroCat) codebase (see [Acknowledgements](#acknowledgements)).
+**KuroCat-IP** ([`duzhilei951/kurocat-ip`](https://github.com/duzhilei951/kurocat-ip)) is an independent open-source evolution based on the MIT-licensed [`qianyiai/KuroCat`](https://github.com/qianyiai/KuroCat) codebase (see [Acknowledgements](#acknowledgements)).
 
-It focuses on three core enhancements on top of the classic desktop typing cat:
+While absorbing universal performance & stability improvements from upstream (10-minute 0-FPS deep sleep, lock-screen freeze, ~76 MB WebView2 footprint, Windows passive Raw Input, CAD/3D-slicer 30 FPS Eco Mode, native menu context-menu suppression, and Safari/WebKit `roundRect` compatibility), **KuroCat-IP deliberately pursues a distinct product direction**:
 
-1. **Zero-Compile Custom Characters + `.kcat` Package Sharing**:
-   - Includes built-in skins plus custom IP characters (`xiaoxiyue`, `xiaonuangyang`).
-   - Pair with [`skills/kurocat-avatar-maker`](../../skills/kurocat-avatar-maker/README.md) to generate transparent multi-expression sprites from a single photo or prompt and pack them into `.kcat` files (`--export-kcat`).
-   - Anyone can click **Import `.kcat`** / **Export `.kcat`** directly inside the **Appearance** menu—zero coding, zero Rust compilation required.
-2. **Multi-Agent Integration Hub & Zero-Token Bridge**:
-   - **System → Local AI Clients Hub**: Scans local installations of Claude Code, Codex CLI, Antigravity, Cursor, Windsurf, Gemini CLI, WorkBuddy/CodeBuddy, Qwen Code, and OpenCode, safely merging hooks/plugins with automatic `.bak` backups.
-   - **Background Bridge (`bridge/bridge.mjs`)**: Watches **Cherry Studio** local logs and **T3 Code** thread states at zero token cost, strips machine prefixes (`t3:`, `opencode:`, `cherry:`) in status bubbles, enforces single-instance port locking (`27429`), and supports configurable `showDone` / `doneDisplayMs`.
-3. **Independent Self-Updater**:
-   - Built-in update checks and Windows self-replacement pull exclusively from `duzhilei951/kurocat-ip/releases/latest` (never overwritten by upstream).
+| Dimension | Upstream (`qianyiai/KuroCat`) | **KuroCat-IP (`duzhilei951/kurocat-ip`)** |
+| --- | --- | --- |
+| **Core Focus** | **Built-in Cat/Frog Wardrobe & Plaza**: Accessories, hats, and 7-part cat/frog skins hosted via official plaza | **Custom Non-Cat IP Workshop & Multi-Agent Hub**: Any human/mascot/anime character via AI skill + decentralized `.kcat` sharing + unified local AI companion |
+| **Character Architecture** | Fixed 7-part cat/frog rig (`ears/head/arms/body/legs/tail`) | **Skeleton-Free Whole-Body Sprite Engine** (`xiaoxiyue`, `xiaonuangyang`, or any custom IP) with dynamic keyboard/mouse hands & Live2D eyes |
+| **Creation & Sharing** | Manual 7-part cropping or official plaza adoption | **AI Skill (`kurocat-avatar-maker`) + `.kcat` Export/Import** directly inside Appearance settings (zero server dependency) |
+| **AI Companion** | Manual JSON/prompt setup per client | **One-Click Local Client Scanner & `.bak` Safe Merger** (11+ tools) + **Cherry Studio & T3 Code zero-token bridge** |
+| **Self-Updater** | Points to upstream mirrors | **Isolated Updater Channel**: Checks only `duzhilei951/kurocat-ip/releases/latest` |
 
 ---
 
-## 📥 Download (`v5.2.0`)
+## 📥 Download (`v5.2.1`)
 
 Grab builds directly from [**GitHub Releases**](https://github.com/duzhilei951/kurocat-ip/releases/latest):
 
 - **Windows Portable EXE**: [`KuroCat.exe`](https://github.com/duzhilei951/kurocat-ip/releases/latest/download/KuroCat.exe)
-- **Windows Installer**: [`KuroCat-5.2.0-x64-setup.exe`](https://github.com/duzhilei951/kurocat-ip/releases/download/v5.2.0/KuroCat-5.2.0-x64-setup.exe)
-- **macOS Universal (Apple Silicon + Intel)**: [`KuroCat-v5.2.0-macos-universal.dmg`](https://github.com/duzhilei951/kurocat-ip/releases/download/v5.2.0/KuroCat-v5.2.0-macos-universal.dmg)
-- **Linux / Kylin V10 / LoongArch64**: `.deb`, `.AppImage`, and `.tar.gz` available in the [`v5.2.0` release](https://github.com/duzhilei951/kurocat-ip/releases/tag/v5.2.0)
+- **Windows Installer / macOS DMG / Linux / Kylin V10 / LoongArch64**: Check [Latest Release](https://github.com/duzhilei951/kurocat-ip/releases/latest)
 - **AI Avatar Maker Skill**: [`kurocat-avatar-maker.zip`](https://github.com/duzhilei951/kurocat-ip/releases/latest/download/kurocat-avatar-maker.zip)
 
 ---
