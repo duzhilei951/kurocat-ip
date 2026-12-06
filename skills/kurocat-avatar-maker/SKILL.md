@@ -1,173 +1,122 @@
 ---
 name: kurocat-avatar-maker
 description: |
-  KuroCat 桌宠形象工坊：把一张人像照片、宠物照片、卡通吉祥物、二次元角色或文字描述，端到端制作成可直接热加载到 KuroCat 桌宠中的外部形象包（`sprites/{id}/`）或纯参数 3D 宠物皮肤。
-  支持三通道出图（自带生图工具自动出图 / 即梦豆包等免费 AI 工具零门槛引导出图 / 纯矢量 3D 捏猫模式），配合内置脚本完成自动抠白底/绿幕去白边、448x556 尺寸统一、肩部/眼部/腮红锚点校准、带锚点网格的预览图生成，以及一键安装并热切换到桌面。
+  KuroCat 桌宠形象工坊（小白零门槛版）：把任意照片、宠物照、卡通原图或一句话想法，自动化制作成可直接在 KuroCat 桌宠上敲键盘、握鼠标、隐私捂眼的专属角色（零代码、零编译）。
+  即使用户完全不了解软件从哪下载、也不会写代码/提示词，只需安装本技能：AI 会自动检测本机环境与下载状态并引导安装定制版软件，随后智能适配当前智能体环境（有画图能力则直接代画无手臂多表情立绘；无画图能力则按用户描述定制免费生图提示词），最后自动抠白底保眼白、对齐肩眼、写入 `sprites/{id}/` 并热切换（关闭 MCP 也可右键直切）。
   **当以下情况时使用此 Skill**：
-  (1) 用户说「把这张照片/这个人物/我的头像/我家猫做成 KuroCat 桌宠」「给桌宠换上我自己的形象」「做一个我的分身桌宠」
-  (2) 用户想把 KuroCat / Bongo Cat 改造成自己/IP形象，但不想折腾 Rust、Node 或 GitHub Actions 编译
-  (3) 用户已经生成了 5 张表情图或一张多宫格表情表，需要抠图、对位、打包成 `sprites/{id}/` 形象包并热加载上屏
-  (4) 用户想通过简单问答，制作一套可在桌面敲键盘、握鼠标、遮眼隐私、边缘偷看的专属形象
+  (1) 用户说「帮我做个专属桌宠」「把这张照片/我家宠物/我的形象放到桌面上敲键盘」「刚装了这个技能，怎么开始做我的桌宠？」
+  (2) 用户只发来一张照片、一个文字描述，或几张生成好的表情图，想零门槛换掉 KuroCat 默认角色
+  (3) 用户想通过人机协同把任意形象快速做成无需 Rust/Node 编译的 `sprites/{id}/` 外部形象包或 3D 矢量猫皮肤
   **不触发**：
-  - 用户要修改 KuroCat 的 C++/Rust/TypeScript 底层代码或添加系统级功能
-  - 纯静态壁纸、头像海报、长文报告或公众号排版（→ 对应视觉或排版技能）
-compatibility: Python 3.10+ (Pillow + NumPy) / KuroCat External Sprite Pack Loader / Optional KuroCat MCP localhost:27420
+  - 用户明确要求修改 KuroCat 底层 Rust / TypeScript 源码
+  - 与桌宠无关的海报、PPT、长文排版或普通壁纸生图
+compatibility: Python 3.10+ (Pillow + NumPy) / Works with ANY AI Client (WorkBuddy, Cherry Studio, Claude Code, Cursor, etc.) / KuroCat-IP External Sprite Loader
 metadata:
-  version: "1.0.0"
-  display_name: KuroCat 桌宠形象工坊（零编译换装）
-  display_name_en: KuroCat Avatar Maker (Zero-Compile Sprite Pack Studio)
+  version: "1.1.0"
+  display_name: KuroCat 桌宠形象工坊（小白零编译全兼容版）
+  display_name_en: KuroCat Avatar Maker (Universal Beginner-Friendly Edition)
 ---
 
-# KuroCat 桌宠形象工坊｜零编译做你的专属桌面伙伴
+# KuroCat 桌宠形象工坊｜零门槛人机协同指南
 
-> 一句话：**不改一行代码、不装 Rust/Node，只要 1 个形象包文件夹（5 张去底透明图 + `manifest.json`），3 分钟把你自己、你的 IP 或你的宠物搬上桌面陪你敲键盘。**
-
----
-
-## 0. 核心工作流（4 步走通，门禁不跳步）
-
-```text
-Stage 0 · 形象定位与通道选择（2D 精灵包 vs 3D 矢量皮肤；有无现成图片/生图工具）
-   ↓
-Stage 1 · 素材获取（生成/收集 5 表情无手臂半身立绘：idle / blink / shy / happy / cross）
-   ↓
-Stage 2 · 去底对齐与校准（pack_sprites.py 自动抠白底+归一化 448x556+锚点预览图 verification）
-   ↓
-Stage 3 · 一键落盘与桌面热切换（写入 sprites/<id>/ → MCP reload_sprite_packs + activate）
-```
-
-### ⚠️ 核心原理与三条防踩坑铁律（必读）
-
-1. **必须「无手臂（Armless）」立绘**：
-   - KuroCat 会在最前面用矢量引擎实时画出**会敲键盘的双手、握鼠标的左手、隐私模式下捂眼睛的双手、贴边偷看的双爪**！
-   - 如果底图自带手臂，打字时会变成“四条胳膊/猩猩臂”。因此所有生图提示词与修图检查**必须明确肩膀两侧留白、不画手臂和手掌**。
-2. **必须「纯白/单色干净背景」再做外部泛洪抠图**：
-   - 切勿使用只按亮度全图删白色的粗暴算法（会把人物眼白、白衬衫一起抠穿！）。
-   - 内置 `scripts/pack_sprites.py` 采用 **四角/边缘外部泛洪抠图 + 边缘半透明去白halo算法**，只消融背景，100% 保留人物内部的白色衣物与眼白高光。
-3. **不强开错位的 Live2D 眼眶（低门槛保底原则）**：
-   - 新生成的外部形象默认 `liveEyesEnabled: false`（原图自带灵动大眼 + 5 张表情切换已足够传神，不会出现错位“漂浮眼球”）；仅当用户提供了精确的 224x278 眼眶多边形坐标时才开启矢量跟鼠标眼珠。
+> **核心理念（人机协同）**：做专属桌宠有一套固定工程步骤（出无手臂白底图 → 抠底保眼白 → 统一 `448×556` → 校准肩眼袖色 → 放入 `sprites/` 热加载）。**这套机械流程 100% 交给 AI，用户只负责两件事：① 丢需求（照片 / 一句话 / 现成图）；② 看预览图点头。**
 
 ---
 
-## Stage 0 · 形象定位与模式分流（先问清 3 件事）
+## Stage 0 · 上手先检环境与主动引导（AI 自动执行，不让用户猜）
 
-收到需求后，先做 1 轮极简确认（若用户在首句话里已给出，直接进入对应步骤，不重复啰嗦）：
-
-1. **想做什么模式？**
-   - **模式 A｜2D 角色精灵包（最推荐 · 支持真人漫改 / IP 吉祥物 / Q版卡通 / 宠物拟人）**：产出 `sprites/<id>/`，支持 5 表情 + 动态双手打字 + 鼠标握持 + 隐私遮眼 + 贴边偷看 + 腮红粒子。
-   - **模式 B｜3D 矢量自定义动物皮肤（零图秒出）**：不需任何图片，直接根据配色、脸型（圆脸/藏狐方脸/虎腮）、耳型（折耳/垂耳/狐耳）生成 JSON，调用 KuroCat MCP `upsert_cat` 立刻在 3D/2D 生效。
-2. **素材与生图通道怎么走？**（仅模式 A 需要）
-   - **用户已有照片/参考图/分镜图**：直接检查图片是否无手臂、是否多表情；若只有 1 张图，进入出图阶段补齐或复用单图做基础版。
-   - **当前环境有内置生图技能/API（如工作区 `image-engine`）**：先生成 `idle` 基准定妆照，再用参考图一致性生成其余 4 个表情（`blink` / `shy` / `happy` / `cross`）。
-   - **当前环境无生图 API（免费大众版，零门槛！）**：直接给用户输出复制即用的 **中文/英文双语提示词**（详见 [references/prompt-templates.md](references/prompt-templates.md)），让用户在 **即梦 / 豆包 / 可灵 / ChatGPT / Gemini** 免费生成 1 张四宫格或 5 张单图后把图片拖进对话！
-3. **衣袖与手部风格预设**：
-   根据角色穿搭选择最匹配的 `armStyle`（后续脚本会自动采样底图颜色兜底）：
-   - `short_sleeve`：短袖袖口 + 裸露圆润小手（适合 T 恤、夏装、萌娃、现代风角色，**默认推荐**）
-   - `striped_overall`：条纹袖 + 卷边袖口 + 小手（适合背带裤/条纹卫衣）
-   - `solid_sleeve`：纯色长袖 + 袖口 + 小手（适合外套、毛衣、卫衣、西装）
-   - `sailor`：学院水手服深色长袖 + 蓬松白手套（经典联动风格）
-   - `paw`：毛茸茸兽耳/动物前爪（适合把拟人猫狗直接做成 2D 精灵包）
-
----
-
-## Stage 1 · 准备 5 个标准表情图
-
-目标是得到最多 5 张正面齐腰半身Q版立绘（缺几张也能跑，`blink`/`shy`/`happy`/`cross` 缺失时自动回退 `idle`）：
-
-| 文件名 | 触发场景 | 画面要求（全部必须无手臂、同角度、同比例） |
-|---|---|---|
-| `idle.webp`（必需） | 平时待机、看鼠标/键盘 | 正面齐腰半身、微笑平静、直视前方、纯白背景、**双肩干净截断无手臂** |
-| `blink.webp` | 自动眨眼、打瞌睡、隐私遮眼底图 | 同构图同发型同服装，**温和闭眼** |
-| `shy.webp` | 连续打字升温、摸头/捏脸害羞、晕眩 | 同构图，弯眼甜笑 + 脸颊绯红（>`<` 或害羞笑） |
-| `happy.webp` | 互动兴奋、超开心连击 | 同构图，闪亮星星眼/月牙大笑 + 开心微张嘴 |
-| `cross.webp` | 互动傲娇/戳爪生气、闹别扭 | 同构图，鼓腮嘟嘴 + 皱眉斜眼（傲娇生气） |
-
-> 💡 **免费生图技巧**：先阅读 [references/prompt-templates.md](references/prompt-templates.md)，按用户的生图工具给出「先定妆 `idle`（或 2x2/3x2 表情表），再保持角色一致性」的精确提示词。强烈建议：**如果用户只做 1 张图，先用 `idle` 也能跑通桌面效果；想体验完整生动感再补齐 5 表情。**
-
----
-
-## Stage 2 · 运行打包脚本完成抠图、归一化与锚点校验
-
-确认素材路径后，执行 `scripts/pack_sprites.py` 完成确定性加工，**绝不用肉眼手算尺寸**：
-
-### 1. 如果用户给了 1~5 张独立图片：
+收到任何做桌宠请求（哪怕用户只说「我想做一个自己的桌宠，但我啥都不懂」），**第一步先悄悄运行环境体检脚本**：
 
 ```bash
-python "<skill_dir>/scripts/pack_sprites.py" ^
-  --id "my-avatar" ^
-  --name "我的专属形象" ^
-  --emoji "🌟" ^
-  --arm-style "short_sleeve" ^
-  --idle "path/to/idle.png" ^
-  --blink "path/to/blink.png" ^
-  --shy "path/to/shy.png" ^
-  --happy "path/to/happy.png" ^
-  --cross "path/to/cross.png" ^
-  --out "./output/my-avatar" ^
-  --preview-sheet
+python "<skill_dir>/scripts/pack_sprites.py" --check-env
 ```
 
-### 2. 如果用户把 4 格（2x2）或 6 格（3x2）表情表存在了同一张图里：
+根据返回的 JSON 结果，对号入座主动回应（**绝不丢给小白一堆命令行参数**）：
 
-```bash
-python "<skill_dir>/scripts/pack_sprites.py" ^
-  --id "my-avatar" ^
-  --name "我的专属形象" ^
-  --grid "2x2" ^
-  --grid-order "idle,blink,shy,happy" ^
-  --sheet "path/to/sheet.png" ^
-  --out "./output/my-avatar" ^
-  --preview-sheet
-```
-
-> 常用可选参数：
-> - `--bg-mode auto|white|green|none`（默认 `auto` 自动识别四角背景色；若底图已经带透明通道则选 `none` 只做裁边归一化）
-> - `--trim-arms`（仅当生图偶发在最左/最右露出明显长袖边缘时的辅助保护提示；优先还是重绘无手臂版最干净）
-> - `--sleeve-color "#..."` / `--skin-color "#..."` / `--accent-color "#..."`（覆盖自动采样的袖子、肤色、键盘主题色）
-> - `--sh-y 0.60` / `--sh-dx 0.14` / `--eye-y 0.42`（微调肩部与遮眼手位置，单位为 `0~1` 归一化坐标）
-
-### 3. ⚠️ 强制自检门禁（必须用看图检查 `preview_sheet.png`！）
-
-脚本运行后会在输出目录生成 `preview_sheet.png`（把所有表情拼在一起，并用红色十字标出左/右肩点 `shL`/`shR`、蓝色十字标出遮眼点 `eyeL`/`eyeR`、粉色圆标出腮红位置 `cheeks`）。
-**你必须在交付/切换前亲自查看 `preview_sheet.png` 并核对 4 项**：
-1. 背景是否已抠干净、边缘无锯齿白边、人物内部眼白/白衣服未被误删；
-2. 画幅内是否干净**无多余原始手臂**（不会和渲染臂打架）；
-3. 各表情头部大小与底边对齐是否一致（眨眼/害羞切换时不出现明显上下跳动）；
-4. 红色肩部十字是否大致落在角色左右肩膀连接处、蓝色眼部十字是否落在双眼中点（若明显偏高或偏宽，立即调整 `--eye-y` / `--sh-y` / `--sh-dx` 或微调生成的 `manifest.json` 后重跑验证）。
-
-> 关于 `manifest.json` 的所有字段规格、配色调优和排错细节，按需查阅 [references/manifest-schema.md](references/manifest-schema.md)。
+1. **检查软件是否就位（`kurocatInstalledBefore` / `mcpReachable`）**：
+   - 若用户本机尚未检测到 KuroCat：
+     立刻用通俗大白话告诉他先去下载定制版软件（无需编译，下载打开即用）：
+     - 发布主页（含最新安装包与技能说明）：`https://github.com/duzhilei951/kurocat-ip/releases/latest`
+     - Windows 免安装单文件直链：`https://github.com/duzhilei951/kurocat-ip/releases/download/v5.1.9-ip.1/KuroCat.exe`
+     - 并贴心说明：**「你可以顺手点击下载并打开 `KuroCat.exe`（基于开源 MIT 项目 `qianyiai/KuroCat` 衍生，支持随时在菜单开关 MCP，安全免费）；与此同时，把你的照片、想法或素材发给我，我先同步帮你把形象包做好！」**
+   - 若已检测到软件正在运行：直接告知「已检测到桌宠就绪，待会儿做好可以直接帮你换上去！」
+2. **检查依赖（`depsOk`）**：
+   - 若为 `false`，直接替用户执行 `installDepsCmd`（`pip install pillow numpy`），或提示用户确认后一键安装。
 
 ---
 
-## Stage 3 · 安装到 KuroCat 并热切换上屏
+## Stage 1 · 零门槛接需求与智能体生图兼容路由
 
-检查完 `preview_sheet.png` 后，把形象包写入 KuroCat 数据目录并通知热重载：
+不要逼用户回答「`armStyle` 选什么」「做 2x2 还是 5 张」「怎么抠图」这类技术问题！
+**用户只要给出以下任意 1 种输入即可开跑**，其余字段（如角色 ID、英文标识、袖子款式）由 AI 根据画面自动推断：
 
-```bash
-python "<skill_dir>/scripts/pack_sprites.py" ^
-  --id "my-avatar" ^
-  --name "我的专属形象" ^
-  --idle "path/to/idle.png" ^
-  ... ^
-  --install --activate
-```
-
-- `--install` 会自动把形象包复制到本机 KuroCat 目录：
-  - Windows：`%APPDATA%\kuro-cat-pet\sprites\<id>\`
-  - macOS：`~/Library/Application Support/kuro-cat-pet/sprites/<id>/`
-  - Linux：`~/.config/kuro-cat-pet/sprites/<id>/`
-- `--activate` 会自动调用本机正在运行的 KuroCat MCP 接口（默认 `http://127.0.0.1:27420/mcp`）执行 `reload_sprite_packs` 并立刻切到新角色！
-- 如果本机未开 KuroCat MCP 或用户在另一台电脑安装：
-  告知用户把 `<id>/` 文件夹整个拖入上述 `sprites/` 目录后，右键桌宠托盘/菜单切换或重启 KuroCat 即可直接选用。
-
----
-
-## 常见异常与兜底策略
-
-| 异常情况 | 处理方案 |
+| 用户给的输入 | AI 的判断与自动路线 |
 |---|---|
-| 用户没有生图额度/不会写 Prompt | 走 **模式 A + 无 API 免费引导**：输出复制即用的中文提示词（见 [references/prompt-templates.md](references/prompt-templates.md)），让用户用即梦/豆包/ChatGPT 出完图直接发进来 |
-| 用户懒得弄 5 张图，只想马上改个好玩造型 | 走 **模式 B（纯参数 3D 捏猫）**：生成标准 JSON 配置并调用 KuroCat MCP `upsert_cat` 秒级上屏 |
-| 角色原图带有明显张开的手臂 | **不要硬打包！**先提醒用局部重绘/擦除/重新提示词去掉手臂，或引导补齐无手臂立绘，否则运行会出现“四只手” |
-| 换上桌面后打字袖子颜色和衣服不像 | 检查 `manifest.json` 里的 `armStyle` 与 `sleeveColor` / `sleeveCuffColor`，修改后调用一次 MCP `reload_sprite_packs` 即可实时刷新，无需重启 |
-| 换上桌面后发现角色没有出现在列表 | 检查 KuroCat 版本是否已包含外部形象包热加载器，确认目录结构为 `.../sprites/<id>/idle.webp`（文件名必须小写 `idle`），且 `<id>` 仅含小写字母/数字/短横线 |
+| **情况 A：发了做好的 `2x2` / `3x2` 宫格或 4~5 张独立表情图** | 直接进入 **Stage 2**（脚本拆图、抠图、归一化、出预览）。 |
+| **情况 B：只发了 1 张生活照 / 自拍 / 宠物照 / 卡通图** | **千万不要把原始生活照直接当精灵图硬塞进脚本！**先走下方「生图兼容探测」把它变成**纯白底、无手臂 Q 版半身多表情图**。 |
+| **情况 C：什么图都没有，只给了一句话描述**（例如「做个戴眼镜穿黑卫衣的短发男孩」） | 同样走下方「生图兼容探测」，按这句话直接生成角色图，或问用户要不要补充穿搭/配色细节（最多问 1 句）。 |
+| **情况 D：不想画图，只想立刻改个可爱小猫/藏狐/卡皮巴拉** | 走 **轻量 3D 矢量路线**：直接按外貌构造 JSON，通过 KuroCat MCP `upsert_cat` 秒级上屏（零图片）。 |
+
+### 🌟 多智能体生图能力兼容协议（关键！）
+
+当需要从「照片」或「文字描述」创作标准底图（Stage 1）时，**按当前 AI 客户端的实际能力自动切换策略**：
+
+1. **优先轨道｜如果当前智能体具备生图能力**（例如 **WorkBuddy 内置画图工具**、工作区 `image-engine`、Cherry Studio / Claude / Cursor 中已接入的生图 MCP / 图像生成工具）：
+   - **直接由你（AI）动手帮用户画，绝不推给用户自己去第三方网站折腾！**
+   - 有用户参考图时：以参考图为主体垫图，生成一张 **2×2 四宫格（或先定妆 `idle` 再依次改 `blink` / `shy` / `happy` / `cross`）**。
+   - **出图生图自审（必守 2 条铁律）**：
+     1. **必须无手臂（Armless）**：齐胸/齐腰正面半身，双肩干净截断收束，**绝对不能出现左右胳膊或手掌**（否则上桌后与程序实时渲染的机械/矢量双手打架变成“四只手”）。
+     2. **纯白背景（`#FFFFFF`）+ 无网格边框**：宫格之间留足纯白空隙，不画分割线、气泡或文字，方便脚本自动拆图与保护眼白/白衣完好无损。
+   - 画完后你亲自看一眼生成结果：如果仍带了明显手臂或背景太杂，主动调整提示词重画一次，直到干净满意再交给用户确认或直接进入 Stage 2！
+
+2. **保底轨道｜如果当前智能体纯文本、没有任何生图工具/API**：
+   - 不要扔给用户一个带 `{角色描述}` 占位符的半成品模板！
+   - 立刻阅读 [references/prompt-templates.md](references/prompt-templates.md)，**结合用户刚刚发的照片外貌细节或文字描述，替他写好一段 100% 可直接复制的专属中文提示词**，告诉他去 **即梦 / 豆包 / ChatGPT / Gemini**（均可免费出图）粘贴＋上传照片生成一张 `2x2` 四宫格，下载后直接拖回对话框就行。
+
+---
+
+## Stage 2 · 自动化抠底、对齐、校准与视觉门禁
+
+拿到纯白底无手臂角色图（单张 / 多张 / 宫格）后，AI 自动完成全部技术处理：
+
+### 1. 自动推断配置（无需让用户手写 JSON）
+- `armStyle`：观察角色穿着自动匹配——T 恤/夏装选 `short_sleeve`、条纹衫/背带裤选 `striped_overall`、纯色卫衣/外套/毛衣选 `solid_sleeve`、水手服选 `sailor`、毛绒宠物选 `paw`。
+- `liveEyesEnabled`：默认保持 `false`（100% 保留原图灵动大眼 + 多表情切换，绝不出现错位漂浮眼珠）。
+
+### 2. 一键打包与锚点可视化预览
+
+- **宫格图模式（如 2×2 四宫格）**：
+```bash
+python "<skill_dir>/scripts/pack_sprites.py" --id "<auto_id>" --name "<角色名>" --arm-style "<style>" --grid "2x2" --grid-order "idle,blink,shy,happy" --sheet "<sheet_path>" --out "<work_dir>/<auto_id>" --preview-sheet
+```
+- **独立文件模式（1~5 张均可，缺哪张都会自动回退 `idle`）**：
+```bash
+python "<skill_dir>/scripts/pack_sprites.py" --id "<auto_id>" --name "<角色名>" --arm-style "<style>" --idle "<idle_path>" [--blink ...] [--shy ...] [--happy ...] [--cross ...] --out "<work_dir>/<auto_id>" --preview-sheet
+```
+
+### 3. ⚠️ 交付前强制视觉验收（看 `preview_sheet.png`！）
+运行完后，**你必须亲自读取检查 `preview_sheet.png`** 并向用户展示关键确认点：
+1. 背景是否已透明干净，人物眼白与白色衣物是否完好无空洞；
+2. 画幅内是否干净无多余原始手臂；
+3. 红色十字（`shL`/`shR`）是否落在肩膀两侧、蓝色十字（`eyeL`/`eyeR`）是否贴近双眼高度（大头 Q 版娃娃若十字偏高，立即追加 `--eye-y 0.45 --sh-y 0.65` 重跑一次即可对齐！）。
+
+---
+
+## Stage 3 · 一键装入桌宠并完成切换（MCP 开关全兼容）
+
+确认无误后，执行一键落盘与激活：
+
+```bash
+python "<skill_dir>/scripts/pack_sprites.py" ... --install --activate
+```
+
+- 脚本会自动写入本机 KuroCat 目录（Windows 为 `%APPDATA%\kuro-cat-pet\sprites\<id>\`，macOS 为 `~/Library/Application Support/kuro-cat-pet/sprites/<id>/`，Linux 为 `~/.config/kuro-cat-pet/sprites/<id>/`）。
+- **如果本机已开启 MCP**（默认开启）：脚本返回 `status: "reloaded"`，桌面软件**不重启直接热切换**成新形象！
+- **如果用户手动关闭了 MCP 开关，或暂未运行桌宠**：脚本返回 `status: "installed_manual_switch"` 且文件已就绪——此时只需温柔提醒用户：**「形象包已经放到位啦！打开（或右键点击）桌宠的设置菜单，直接点选你的新形象卡片就能立刻上桌，全程不用重启也不用编译！」**
+
+---
+
+## 参考资料按需加载
+- 免费出图参考词库与防废片技巧：[references/prompt-templates.md](references/prompt-templates.md)
+- `manifest.json` 锚点微调与配色全字段表：[references/manifest-schema.md](references/manifest-schema.md)
+- 自动化打包测试集：[evals/evals.json](evals/evals.json)

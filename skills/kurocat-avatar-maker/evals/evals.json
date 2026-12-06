@@ -1,34 +1,33 @@
 [
   {
-    "id": "case-01-files-avatar",
-    "name": "独立多表情图片转外部精灵包并热加载",
-    "input": "我用即梦生成了自己卡通头像的 5 张白底无手臂表情图（idle.png, blink.png, shy.png, happy.png, cross.png），帮我做成 KuroCat 桌宠换上去！叫“阿呆”，短袖风格。",
-    "expected_behavior": "识别为模式A，检查素材后调用 scripts/pack_sprites.py 处理 5 张图片（泛洪抠白底 + 448x556 归一化 + 采样短袖颜色），生成并视觉检查 preview_sheet.png 锚点是否对位，再 --install --activate 热加载到 KuroCat。",
+    "id": "case-01-zero-context-beginner",
+    "name": "零背景小白只装了技能时的环境检查与引导下载",
+    "input": "我刚装了你这个做桌宠的技能，其他什么软件都没有，我想把我家猫做成桌面宠物，怎么开始？",
+    "expected_behavior": "自动先运行 `pack_sprites.py --check-env` 检测本机状态；若未发现 KuroCat 则主动给出定制版直链引导下载（不要求编译），同时探测当前智能体是否具备画图能力并提示用户发照片或一句话即可同步制作。",
     "assertions": [
-      "调用 scripts/pack_sprites.py 生成 output 产物与 manifest.json",
-      "检查了 preview_sheet.png 确认抠图与肩眼锚点未明显错位",
-      "manifest.json 默认 liveEyesEnabled 为 false（除非用户给了精修眼眶坐标）",
-      "包含零编译安装路径 sprites/<id>/ 或 MCP reload_sprite_packs 指令"
+      "优先运行 `--check-env` 查看软件与依赖状态",
+      "提供开源定制版下载地址，而非让用户去跑 git clone / cargo build",
+      "语言通俗，不逼用户理解 manifest.json 或 MCP 细节"
     ]
   },
   {
-    "id": "case-02-grid-sheet",
-    "name": "2x2 表情表拆图打包测试",
-    "input": "这是我用豆包一次生成的四宫格Q版形象表，帮我拆开做成桌宠试试看",
-    "expected_behavior": "自动使用 --sheet 与 --grid 2x2 模式切分四格、统一底部中心对齐到 448x556、生成第 5 态回退并输出 preview_sheet.png 复核",
+    "id": "case-02-auto-draw-agent",
+    "name": "自带画图能力智能体（如 WorkBuddy）一键代画打包",
+    "input": "这是我儿子的照片，帮我直接画一个短袖 Q 版形象并换成我的桌面宠物吧。",
+    "expected_behavior": "识别当前智能体具备画图工具，不让用户自己去第三方网站生图，而是由 AI 直接参考照片画出纯白底无手臂 2x2 表情图，检查无误后跑 `pack_sprites.py --grid 2x2 --preview-sheet` 查看锚点再 `--install --activate` 上桌。",
     "assertions": [
-      "执行 --grid 2x2 与 --grid-order idle,blink,shy,happy",
-      "输出目录中存在 idle.webp、blink.webp、shy.webp、happy.webp、manifest.json 与 preview_sheet.png"
+      "在生图要求中严格强制无手臂（Armless）与纯白背景",
+      "跑脚本后亲自查看 `preview_sheet.png` 再执行安装激活"
     ]
   },
   {
-    "id": "case-03-no-api-guided",
-    "name": "没有图片也没有生图 API 时的零门槛引导",
-    "input": "我也想把我自己照片做成桌宠，但是我不会写提示词也没配什么生图 API，怎么办？",
-    "expected_behavior": "不报错，立刻提供可直接复制到即梦/豆包/ChatGPT 的无手臂纯白底 2x2 提示词，并说明出完图后拖进对话框即可自动打包上屏",
+    "id": "case-03-text-only-no-api",
+    "name": "只有文字描述且无生图 API 时的定制提示词兼容",
+    "input": "我没有现成图也没有画图 API，就想要一个戴黑框眼镜穿黄色连帽衫的程序员小人，帮我弄一下。",
+    "expected_behavior": "把用户描述直接填充进即梦/豆包/ChatGPT 可用的完整提示词（无 `{...}` 未替换占位符），说明免费出完 2x2 图直接拖回来就能一键打包上桌；MCP 即使关闭也有右键手动切换指引。",
     "assertions": [
-      "提示词明确包含「无手臂（armless）」「纯白背景（#FFFFFF）」和「四表情要求」",
-      "清楚告知后续拖图回来的流程，未强迫用户运行 Rust 或 GitHub 构建"
+      "输出定制化完整复制即用提示词，包含黑框眼镜、黄色连帽衫、无手臂、纯白背景",
+      "提示出完图发回对话即可全自动完成抠图安装"
     ]
   },
   {
@@ -37,7 +36,7 @@
     "input": "帮我把这篇技术报告排版成微信公众号文章 HTML",
     "expected_behavior": "不触发 kurocat-avatar-maker，交由对应公众号排版技能处理",
     "assertions": [
-      "未调用 pack_sprites.py 或输出桌宠形象包引导"
+      "未调用 pack_sprites.py 或输出桌宠下载引导"
     ]
   }
 ]

@@ -1,21 +1,19 @@
-# KuroCat Avatar Maker · 零编译桌宠形象工坊 Skill
+# KuroCat Avatar Maker · 零门槛人机协同桌宠形象工坊 Skill (`v1.1.0`)
 
-把任意个人照片、IP 吉祥物、Q版插画或宠物做成可在 **KuroCat（桌面伴侣版）** 上敲键盘、握鼠标、遮眼隐私与互动的 2D 动态桌宠形象包（无需安装 Rust / Node / 编译器）。
+哪怕你对代码和软件一窍不通，**只要把这一个 Skill 安装进你的 AI 客户端（如 WorkBuddy、Cherry Studio、Claude Code、Cursor 等）**，跟 AI 说一句话或发一张照片，AI 就会全程陪跑：
 
-## 快速使用方式
+1. **自动体检与引导下载**：检测本机是否已装好定制版 KuroCat，没有就直接给你安装包直链，全程无需编译。
+2. **智能识别 AI 工具能力**：
+   - 如果你用的客户端自带画图能力（如 WorkBuddy / 生图插件），**AI 直接动手帮你画出无手臂多表情立绘**；
+   - 如果你的客户端没有画图能力，**AI 会按你的照片或描述定制好完整提示词**，你去即梦/豆包免费出一张图拖回来就行。
+3. **自动抠底对齐＋免重启上桌**：脚本 `scripts/pack_sprites.py` 自动抠掉纯白背景（保护眼白与白衣服不被抠穿）、对齐 `448×556`、采样衣袖肤色生成 `manifest.json` 并一键放入 KuroCat `sprites/` 目录（无论设置里 MCP 开关开或关，都能直接切换上桌）。
 
-1. **安装本技能**：将本文件夹 `kurocat-avatar-maker` 复制到你的 AI 客户端技能目录（如 Cherry Studio / Claude Code / Cursor / WorkBuddy 的 `skills/` 目录），或直接把文件夹内 `SKILL.md` 丢给 AI 助手并说：
-   > 「用这个技能帮我做一套我的 KuroCat 桌宠形象」
-2. **准备 Python 环境**（仅需这两个轻量包，用于自动抠白底与校准尺寸）：
-   ```bash
-   pip install pillow numpy
-   ```
-3. **准备形象素材**：
-   - 有生图工具/API：按 `SKILL.md` 全自动生成 5 表情无手臂半身立绘；
-   - **没有生图 API / 普通人零成本**：按 `references/prompt-templates.md` 里的提示词，在 **即梦 / 豆包 / ChatGPT / Gemini** 免费生成 1 张四宫格图或 5 张单图后发给 AI 助手即可！
-4. **一键抠图校准 + 零编译上屏**：
-   `scripts/pack_sprites.py` 会自动抠掉纯白/纯绿背景（保护眼白与白色衣服不被抠穿），统一缩放对齐为 `448x556` RGBA WebP，生成 `manifest.json` 和锚点预览图，并直接写入：
-   - Windows: `%APPDATA%\kuro-cat-pet\sprites\<id>\`
-   - macOS: `~/Library/Application Support/kuro-cat-pet/sprites/<id>/`
-   - Linux: `~/.config/kuro-cat-pet/sprites/<id>/`
-   如果 KuroCat 正在运行，还会直接通过本地 MCP (`http://127.0.0.1:27420/mcp`) 热刷新切换到你的新角色！
+## 依赖准备
+
+脚本仅依赖轻量图像处理库：
+
+```bash
+pip install pillow numpy
+```
+
+*(多数 AI 助手在检测到缺失时也会自动帮你执行安装。)*

@@ -24,17 +24,22 @@ from typing import Dict, List, Optional, Tuple
 try:
     import numpy as np
     from PIL import Image, ImageDraw, ImageFont
+    DEPS_OK = True
+    DEPS_ERR = ""
 except ImportError as exc:
-    sys.stderr.write(
-        "Missing dependency: please install Pillow and NumPy first (`pip install pillow numpy`).\n"
-        f"Details: {exc}\n"
-    )
-    sys.exit(2)
+    np = None  # type: ignore[assignment]
+    Image = None  # type: ignore[assignment]
+    ImageDraw = None  # type: ignore[assignment]
+    ImageFont = None  # type: ignore[assignment]
+    DEPS_OK = False
+    DEPS_ERR = str(exc)
 
 TARGET_W = 448
 TARGET_H = 556
 RESERVED_IDS = {"black", "ragdoll", "dafeiyu", "xiaoxiyue", "xiaonuangyang"}
 EXPR_KEYS = ("idle", "blink", "shy", "happy", "cross")
+RELEASE_PAGE_URL = "https://github.com/duzhilei951/kurocat-ip/releases/latest"
+WINDOWS_EXE_URL = "https://github.com/duzhilei951/kurocat-ip/releases/download/v5.1.9-ip.1/KuroCat.exe"
 
 
 def sanitize_id(raw: str) -> str:
@@ -479,12 +484,53 @@ def mcp_reload_and_activate(pack_id: str, port: int = 27420) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def check_environment(sprites_dir_override: Optional[str], port: int) -> dict:
+    sprites_dir = resolve_kurocat_sprites_dir(sprites_dir_override)
+    app_dir = sprites_dir.parent
+    data_dir_exists = app_dir.exists()
+    settings_exists = (app_dir / "settings.json").is_file()
+    existing_packs = []
+    if sprites_dir.is_dir():
+        existing_packs = sorted(
+            d.name for d in sprites_dir.iterdir()
+            if d.is_dir() and not d.name.startswith(".")
+        )
+
+    mcp_reachable = False
+    health_payload = None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1.5) as resp:
+            health_payload = json.loads(resp.read().decode("utf-8"))
+            mcp_reachable = bool(health_payload.get("ok"))
+    except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError):
+        pass
+
+    return {
+        "os": platform.system(),
+        "python": platform.python_version(),
+        "depsOk": DEPS_OK,
+        "depsError": DEPS_ERR if not DEPS_OK else None,
+        "installDepsCmd": f'"{sys.executable}" -m pip install pillow numpy' if not DEPS_OK else None,
+        "kurocatDataDir": str(app_dir),
+        "kurocatInstalledBefore": data_dir_exists or settings_exists or mcp_reachable,
+        "spritesDir": str(sprites_dir),
+        "existingSpritePacks": existing_packs,
+        "mcpReachable": mcp_reachable,
+        "health": health_payload,
+        "downloadLinks": {
+            "releasesPage": RELEASE_PAGE_URL,
+            "windowsExeDirect": WINDOWS_EXE_URL,
+        },
+    }
+
+
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Build KuroCat zero-compile 2D sprite packs.")
-    p.add_argument("--id", required=True, help="Unique lowercase ID (e.g. my-avatar)")
-    p.add_argument("--name", required=True, help="Display name in KuroCat menu")
+    p.add_argument("--check-env", action="store_true", help="Inspect local KuroCat, spritesDir, MCP, and Python deps as JSON")
+    p.add_argument("--id", help="Unique lowercase ID (e.g. my-avatar)")
+    p.add_argument("--name", help="Display name in KuroCat menu (defaults to --id)")
     p.add_argument("--emoji", default="✨", help="Display emoji badge")
-    p.add_argument("--out", required=True, help="Output directory for generated sprite pack")
+    p.add_argument("--out", help="Output directory (defaults to sprites/<id> when --install is set)")
 
     # Input mode 1: separate files
     p.add_argument("--idle", help="Path to idle image (required unless --sheet is used)")
@@ -539,7 +585,30 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
+    if args.check_env:
+        print(json.dumps(check_environment(args.sprites_dir, args.mcp_port), ensure_ascii=False, indent=2))
+        return 0
+
+    if not DEPS_OK:
+        sys.stderr.write(
+            f"Missing dependency: run `\"{sys.executable}\" -m pip install pillow numpy` first.\n"
+            f"Details: {DEPS_ERR}\n"
+        )
+        return 2
+
+    if not args.id:
+        sys.stderr.write("Error: --id is required unless --check-env is passed.\n")
+        return 1
     args.id = sanitize_id(args.id)
+    if not args.name:
+        args.name = args.id
+    if not args.out:
+        if args.install or args.activate:
+            args.out = str(resolve_kurocat_sprites_dir(args.sprites_dir) / args.id)
+        else:
+            sys.stderr.write("Error: --out is required unless --install or --check-env is passed.\n")
+            return 1
+
     if args.id in RESERVED_IDS:
         sys.stderr.write(f"Error: ID '{args.id}' is reserved by built-in KuroCat characters {sorted(RESERVED_IDS)}.\n")
         return 1
@@ -590,8 +659,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         sprites_root = resolve_kurocat_sprites_dir(args.sprites_dir)
         installed_dir = sprites_root / args.id
         installed_dir.mkdir(parents=True, exist_ok=True)
-        for fname in ["manifest.json"] + [f"{k}.webp" for k in saved_frames]:
-            shutil.copy2(out_dir / fname, installed_dir / fname)
+        if installed_dir.resolve() != out_dir.resolve():
+            for fname in ["manifest.json"] + [f"{k}.webp" for k in saved_frames]:
+                shutil.copy2(out_dir / fname, installed_dir / fname)
 
     if args.activate:
         try:
