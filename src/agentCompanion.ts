@@ -116,11 +116,11 @@ export function computeAgentBubbleAnchor(input: AgentBubbleAnchorInput): AgentBu
 
   let headTopFrac: number;
   if (input.peekEdge === 'left' || input.peekEdge === 'right') {
-    headTopFrac = isXiaonuangyang ? 0.14 : isXiaoxiyue ? 0.27 : isDafeiyu ? 0.285 : 0.275;
+    headTopFrac = isXiaonuangyang ? 0.23 : isXiaoxiyue ? 0.24 : isDafeiyu ? 0.285 : 0.275;
   } else if (isXiaoxiyue) {
-    headTopFrac = 0.27;
+    headTopFrac = layout === '108' ? 0.22 : layout === '98' ? 0.23 : 0.24;
   } else if (isXiaonuangyang) {
-    headTopFrac = 0.11;
+    headTopFrac = layout === '108' ? 0.20 : layout === '98' ? 0.205 : 0.215;
   } else if (isDafeiyu) {
     headTopFrac = layout === '108' ? 0.195 : layout === '98' ? 0.205 : 0.215;
   } else if (input.is3D) {
