@@ -1,0 +1,33 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build Tauri exe
+        run: npm run tauri:build -- --no-bundle
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: KuroCat-windows-x64
+          path: src-tauri/target/release/KuroCat.exe
+          if-no-files-found: error
