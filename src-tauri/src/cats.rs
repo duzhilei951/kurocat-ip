@@ -210,6 +210,10 @@ pub struct CatSkinConfig {
     // Unique pet birthmarks / patches
     #[serde(default)]
     pub spots: Vec<CatSpot>,
+
+    // Runtime-loaded external 2D sprite pack marker (loaded from app_data_dir/sprites/<id>/)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_pack: Option<bool>,
 }
 
 fn default_eye_top() -> String {
@@ -218,6 +222,10 @@ fn default_eye_top() -> String {
 
 pub fn cats_path() -> PathBuf {
     crate::config::app_data_dir().join("cats.json")
+}
+
+pub fn sprites_dir() -> PathBuf {
+    crate::config::app_data_dir().join("sprites")
 }
 
 pub fn sanitize_cat_id(raw: &str) -> String {
@@ -241,8 +249,378 @@ pub fn sanitize_cat_id(raw: &str) -> String {
     }
 }
 
-pub fn is_sprite_breed(id: &str) -> bool {
+pub fn is_builtin_sprite_breed(id: &str) -> bool {
     matches!(id, "dafeiyu" | "xiaoxiyue" | "xiaonuangyang")
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalSpriteEyePalette {
+    #[serde(default)]
+    pub sclera_top: Option<String>,
+    #[serde(default)]
+    pub sclera_mid: Option<String>,
+    #[serde(default)]
+    pub sclera_bottom: Option<String>,
+    #[serde(default)]
+    pub outer_ring: Option<String>,
+    #[serde(default)]
+    pub iris_top: Option<String>,
+    #[serde(default)]
+    pub iris_mid: Option<String>,
+    #[serde(default)]
+    pub iris_bottom: Option<String>,
+    #[serde(default)]
+    pub pupil: Option<String>,
+    #[serde(default)]
+    pub lower_glow: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalSpriteEyeSocket {
+    pub side: i8,
+    pub ix: f64,
+    pub iy: f64,
+    pub irx: f64,
+    pub iry: f64,
+    #[serde(default)]
+    pub pts: Vec<[f64; 2]>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpritePackManifest {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub emoji: Option<String>,
+    #[serde(default)]
+    pub arm_style: Option<String>,
+    #[serde(default)]
+    pub sleeve_color: Option<String>,
+    #[serde(default)]
+    pub sleeve_stripe_color: Option<String>,
+    #[serde(default)]
+    pub sleeve_cuff_color: Option<String>,
+    #[serde(default)]
+    pub sleeve_outline_color: Option<String>,
+    #[serde(default)]
+    pub skin_color: Option<String>,
+    #[serde(default)]
+    pub skin_highlight_color: Option<String>,
+    #[serde(default)]
+    pub skin_shadow_color: Option<String>,
+    #[serde(default)]
+    pub skin_outline_color: Option<String>,
+    #[serde(default)]
+    pub accent_color: Option<String>,
+    #[serde(default)]
+    pub accent_side_color: Option<String>,
+    #[serde(default)]
+    pub blush_color: Option<String>,
+    #[serde(default)]
+    pub ripple_color: Option<String>,
+    #[serde(default)]
+    pub particle_heart: Option<String>,
+    #[serde(default)]
+    pub particle_sparkle: Option<String>,
+    #[serde(default)]
+    pub head_top_norm_y: Option<f64>,
+    #[serde(default)]
+    pub sh_l: Option<[f64; 2]>,
+    #[serde(default)]
+    pub sh_r: Option<[f64; 2]>,
+    #[serde(default)]
+    pub eye_l: Option<[f64; 2]>,
+    #[serde(default)]
+    pub eye_r: Option<[f64; 2]>,
+    #[serde(default)]
+    pub cheeks: Option<[[f64; 2]; 2]>,
+    #[serde(default)]
+    pub draw_w: Option<f64>,
+    #[serde(default)]
+    pub base_char_y: Option<f64>,
+    #[serde(default)]
+    pub live_eyes_enabled: Option<bool>,
+    #[serde(default)]
+    pub eye_iris_palette: Option<ExternalSpriteEyePalette>,
+    #[serde(default)]
+    pub eyes: Option<Vec<ExternalSpriteEyeSocket>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalSpritePack {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    pub manifest: SpritePackManifest,
+    pub idle_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blink_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shy_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub happy_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_url: Option<String>,
+}
+
+const MAX_EXTERNAL_SPRITE_PACKS: usize = 32;
+const MAX_SPRITE_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+fn is_reserved_builtin_cat_id(id: &str) -> bool {
+    matches!(
+        id,
+        "black" | "ragdoll" | "dafeiyu" | "xiaoxiyue" | "xiaonuangyang"
+    )
+}
+
+fn find_sprite_image_file(dir: &std::path::Path, stem: &str) -> Option<(PathBuf, &'static str)> {
+    const EXTS: [(&str, &str); 4] = [
+        ("webp", "image/webp"),
+        ("png", "image/png"),
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+    ];
+    for (ext, mime) in EXTS {
+        let p = dir.join(format!("{stem}.{ext}"));
+        if p.is_file() {
+            return Some((p, mime));
+        }
+    }
+    None
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b0 = bytes[i] as u32;
+        let b1 = if i + 1 < bytes.len() {
+            bytes[i + 1] as u32
+        } else {
+            0
+        };
+        let b2 = if i + 2 < bytes.len() {
+            bytes[i + 2] as u32
+        } else {
+            0
+        };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < bytes.len() {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+fn load_sprite_file_data_url(dir: &std::path::Path, stem: &str) -> Option<String> {
+    let (path, mime) = find_sprite_image_file(dir, stem)?;
+    let meta = fs::metadata(&path).ok()?;
+    if meta.len() == 0 || meta.len() > MAX_SPRITE_FILE_BYTES {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    Some(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+struct ScannedSpriteDir {
+    id: String,
+    name: String,
+    dir: PathBuf,
+    manifest: SpritePackManifest,
+}
+
+fn scan_external_sprite_dirs_in(root: &std::path::Path) -> Vec<ScannedSpriteDir> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return vec![];
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| !n.starts_with('.'))
+                    .unwrap_or(false)
+        })
+        .collect();
+    folders.sort();
+
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for dir in folders {
+        if out.len() >= MAX_EXTERNAL_SPRITE_PACKS {
+            break;
+        }
+        if find_sprite_image_file(&dir, "idle").is_none() {
+            continue;
+        }
+        let folder_name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("custom-sprite")
+            .to_string();
+        let mut manifest: SpritePackManifest = dir
+            .join("manifest.json")
+            .is_file()
+            .then(|| fs::read_to_string(dir.join("manifest.json")).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<SpritePackManifest>(&raw).ok())
+            .unwrap_or_default();
+
+        let clean_id = if manifest.id.trim().is_empty() {
+            sanitize_cat_id(&folder_name)
+        } else {
+            sanitize_cat_id(&manifest.id)
+        };
+        if is_reserved_builtin_cat_id(&clean_id) || !seen.insert(clean_id.clone()) {
+            continue;
+        }
+        let name = if manifest.name.trim().is_empty() {
+            folder_name
+        } else {
+            manifest.name.trim().chars().take(48).collect()
+        };
+        manifest.id = clean_id.clone();
+        manifest.name = name.clone();
+        out.push(ScannedSpriteDir {
+            id: clean_id,
+            name,
+            dir,
+            manifest,
+        });
+    }
+    out
+}
+
+pub fn load_external_sprite_packs_in(root: &std::path::Path) -> Vec<ExternalSpritePack> {
+    let mut packs = Vec::new();
+    for entry in scan_external_sprite_dirs_in(root) {
+        let Some(idle_url) = load_sprite_file_data_url(&entry.dir, "idle") else {
+            continue;
+        };
+        let blink_url = load_sprite_file_data_url(&entry.dir, "blink");
+        let shy_url = load_sprite_file_data_url(&entry.dir, "shy");
+        let happy_url = load_sprite_file_data_url(&entry.dir, "happy");
+        let cross_url = load_sprite_file_data_url(&entry.dir, "cross");
+        let emoji = entry
+            .manifest
+            .emoji
+            .clone()
+            .filter(|s| !s.trim().is_empty());
+        packs.push(ExternalSpritePack {
+            id: entry.id,
+            name: entry.name,
+            emoji,
+            manifest: entry.manifest,
+            idle_url,
+            blink_url,
+            shy_url,
+            happy_url,
+            cross_url,
+        });
+    }
+    packs
+}
+
+pub fn load_external_sprite_packs() -> Vec<ExternalSpritePack> {
+    load_external_sprite_packs_in(&sprites_dir())
+}
+
+fn external_sprite_cat_configs() -> Vec<CatSkinConfig> {
+    scan_external_sprite_dirs_in(&sprites_dir())
+        .into_iter()
+        .map(|entry| {
+            let accent = entry
+                .manifest
+                .accent_color
+                .clone()
+                .filter(|c| is_valid_css_color(c))
+                .or_else(|| {
+                    entry
+                        .manifest
+                        .sleeve_color
+                        .clone()
+                        .filter(|c| is_valid_css_color(c))
+                })
+                .unwrap_or_else(|| "#ff9fc4".to_string());
+            let accent_side = entry
+                .manifest
+                .accent_side_color
+                .clone()
+                .filter(|c| is_valid_css_color(c))
+                .unwrap_or_else(|| accent.clone());
+            let arm = entry
+                .manifest
+                .sleeve_color
+                .clone()
+                .filter(|c| is_valid_css_color(c));
+            let paw = entry
+                .manifest
+                .skin_color
+                .clone()
+                .filter(|c| is_valid_css_color(c));
+            let blush = entry
+                .manifest
+                .blush_color
+                .clone()
+                .filter(|c| is_valid_css_color(c));
+            CatSkinConfig {
+                id: entry.id,
+                name: entry.name,
+                emoji: Some(
+                    entry
+                        .manifest
+                        .emoji
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "✨".to_string()),
+                ),
+                builtin: false,
+                fur_color: accent.clone(),
+                fur_secondary_color: None,
+                outline_color: None,
+                leg_line_color: None,
+                pattern: Some("solid".to_string()),
+                eye_color_top: "#5b3a4a".to_string(),
+                blush_color: blush,
+                arm_color: arm,
+                paw_color: paw,
+                accent_color: Some(accent),
+                accent_side_color: Some(accent_side),
+                sprite_pack: Some(true),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+pub fn has_external_sprite_pack(id: &str) -> bool {
+    let clean = sanitize_cat_id(id);
+    scan_external_sprite_dirs_in(&sprites_dir())
+        .into_iter()
+        .any(|e| e.id == clean)
+}
+
+pub fn is_sprite_breed(id: &str) -> bool {
+    is_builtin_sprite_breed(id) || has_external_sprite_pack(id)
 }
 
 pub fn builtin_cats() -> Vec<CatSkinConfig> {
@@ -625,6 +1003,11 @@ pub fn all_cats() -> Vec<CatSkinConfig> {
             *existing = c;
         } else {
             list.push(c);
+        }
+    }
+    for sp in external_sprite_cat_configs() {
+        if !list.iter().any(|x| x.id == sp.id) {
+            list.push(sp);
         }
     }
     list
@@ -1233,5 +1616,33 @@ mod tests {
 
         cat.fur_color = "not-a-color".to_string();
         assert!(sanitize_and_validate_cat(&mut cat).is_err());
+    }
+
+    #[test]
+    fn loads_external_sprite_packs_with_manifest_fallback_and_skips_reserved() {
+        let base = std::env::temp_dir().join(format!("kurocat_sprite_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("my-buddy")).unwrap();
+        fs::create_dir_all(base.join("dafeiyu")).unwrap();
+        fs::create_dir_all(base.join(".hidden")).unwrap();
+
+        fs::write(base.join("my-buddy").join("idle.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        fs::write(
+            base.join("my-buddy").join("manifest.json"),
+            r#"{"name":"小团子","emoji":"🍡","armStyle":"short_sleeve","sleeveColor":"#ff9fc4"}"#,
+        )
+        .unwrap();
+        fs::write(base.join("dafeiyu").join("idle.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        fs::write(base.join(".hidden").join("idle.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+
+        let packs = load_external_sprite_packs_in(&base);
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].id, "my-buddy");
+        assert_eq!(packs[0].name, "小团子");
+        assert_eq!(packs[0].emoji.as_deref(), Some("🍡"));
+        assert!(packs[0].idle_url.starts_with("data:image/png;base64,"));
+        assert!(packs[0].blink_url.is_none());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -34,7 +34,10 @@ pub use win_autostart::{parse_admin_autostart_cli_action, run_admin_autostart_cl
 #[cfg(windows)]
 const WIN7_OFFSCREEN_PARK_POS: i32 = -16000;
 
-use cats::{all_cats, cat_exists, cats_path, sanitize_cat_id, CatSkinConfig};
+use cats::{
+    all_cats, cat_exists, cats_path, has_external_sprite_pack, load_external_sprite_packs,
+    sanitize_cat_id, CatSkinConfig, ExternalSpritePack,
+};
 use config::{
     config_path, load_settings, normalize_keyboard_layout, normalize_keyboard_orientation,
     normalize_tail_key_ids, normalize_tail_key_mode, save_settings, set_windows_autostart,
@@ -1551,6 +1554,11 @@ fn get_settings(state: State<'_, AppState>) -> AppSettings {
 #[tauri::command]
 fn get_cats() -> Vec<CatSkinConfig> {
     all_cats()
+}
+
+#[tauri::command]
+fn get_sprite_packs() -> Vec<ExternalSpritePack> {
+    load_external_sprite_packs()
 }
 
 #[tauri::command]
@@ -4840,6 +4848,10 @@ pub fn apply_breed_and_save(app: &AppHandle, breed: &str) {
     } else {
         "black".to_string()
     };
+    if has_external_sprite_pack(&normalized) {
+        let _ = app.emit("kuro-sprite-packs", load_external_sprite_packs());
+        let _ = app.emit("kuro-cats", all_cats());
+    }
     let state = app.state::<AppState>();
     let updated = {
         let mut s = state.settings.lock().unwrap();
@@ -4851,6 +4863,7 @@ pub fn apply_breed_and_save(app: &AppHandle, breed: &str) {
 }
 
 pub fn reload_and_emit_all(app: &AppHandle) {
+    let sprite_packs = load_external_sprite_packs();
     let cats = all_cats();
     let state = app.state::<AppState>();
 
@@ -4939,6 +4952,7 @@ pub fn reload_and_emit_all(app: &AppHandle) {
         }
     }
 
+    let _ = app.emit("kuro-sprite-packs", sprite_packs);
     let _ = app.emit("kuro-cats", cats);
     let _ = app.emit("kuro-settings", disk_settings);
 }
@@ -9871,6 +9885,9 @@ pub fn run() {
             handle.listen("kuro-cats", |ev| {
                 obs::broadcast_raw("cats", ev.payload());
             });
+            handle.listen("kuro-sprite-packs", |ev| {
+                obs::broadcast_raw("spritePacks", ev.payload());
+            });
             handle.listen("kuro-privacy", |ev| {
                 let active = ev.payload().trim() == "true";
                 obs::set_privacy_active(active);
@@ -9995,6 +10012,7 @@ pub fn run() {
             get_resolved_locale,
             trim_idle_memory,
             get_cats,
+            get_sprite_packs,
             get_game_active,
             get_gpu_eco_active,
             get_tablet_active,

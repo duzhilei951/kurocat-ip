@@ -1,5 +1,10 @@
 import type { PadPoint } from './trackpad';
-import { isSpriteBreed } from './breeds';
+import {
+  isSpriteBreed,
+  registerExternalSpritePacks,
+  syncExternalSpriteHints,
+  type ExternalSpritePack,
+} from './breeds';
 import {
   DEFAULT_TAIL_KEY_IDS,
   KuroCatEngine,
@@ -89,6 +94,7 @@ interface ObsStateSnapshot {
   settings?: ObsAppSettings;
   resolvedLocale?: string;
   cats?: CatSkinConfig[];
+  spritePacks?: ExternalSpritePack[];
   privacy?: boolean;
   gameActive?: boolean;
   tabletActive?: boolean;
@@ -652,6 +658,7 @@ async function connectTauriLive(): Promise<void> {
     const [
       loadedSettings,
       loadedCats,
+      loadedPacks,
       loadedGameActive,
       loadedTabletActive,
       loadedGamepadActive,
@@ -659,6 +666,7 @@ async function connectTauriLive(): Promise<void> {
     ] = await Promise.all([
       invoke<ObsAppSettings & Record<string, unknown>>('get_settings'),
       invoke<CatSkinConfig[]>('get_cats'),
+      invoke<ExternalSpritePack[]>('get_sprite_packs').catch(() => []),
       invoke<boolean>('get_game_active').catch(() => false),
       invoke<boolean>('get_tablet_active').catch(() => false),
       invoke<boolean>('get_gamepad_active').catch(() => false),
@@ -679,8 +687,10 @@ async function connectTauriLive(): Promise<void> {
         }
       }
     }
+    registerExternalSpritePacks(loadedPacks);
     if (Array.isArray(loadedCats) && loadedCats.length > 0) {
       catList = loadedCats;
+      syncExternalSpriteHints(loadedCats);
     }
     gameActive = Boolean(loadedGameActive);
     tabletActive = Boolean(loadedTabletActive);
@@ -704,9 +714,14 @@ async function connectTauriLive(): Promise<void> {
         }
         applyState();
       }),
+      listen<ExternalSpritePack[]>('kuro-sprite-packs', (ev) => {
+        registerExternalSpritePacks(ev.payload);
+        applyState();
+      }),
       listen<CatSkinConfig[]>('kuro-cats', (ev) => {
         if (Array.isArray(ev.payload) && ev.payload.length > 0) {
           catList = ev.payload;
+          syncExternalSpriteHints(ev.payload);
           applyState();
         }
       }),
@@ -803,8 +818,12 @@ function connectStream(): void {
   es.addEventListener('state', (ev) => {
     try {
       const snap = JSON.parse((ev as MessageEvent).data) as ObsStateSnapshot;
+      if (Array.isArray(snap.spritePacks)) {
+        registerExternalSpritePacks(snap.spritePacks);
+      }
       if (Array.isArray(snap.cats) && snap.cats.length > 0) {
         catList = snap.cats;
+        syncExternalSpriteHints(snap.cats);
       }
       if (typeof snap.resolvedLocale === 'string' && snap.resolvedLocale.trim()) {
         resolvedObsLocale = snap.resolvedLocale.trim();
@@ -849,11 +868,22 @@ function connectStream(): void {
     } catch {}
   });
 
+  es.addEventListener('spritePacks', (ev) => {
+    try {
+      const next = JSON.parse((ev as MessageEvent).data) as ExternalSpritePack[];
+      if (Array.isArray(next)) {
+        registerExternalSpritePacks(next);
+        applyState();
+      }
+    } catch {}
+  });
+
   es.addEventListener('cats', (ev) => {
     try {
       const next = JSON.parse((ev as MessageEvent).data) as CatSkinConfig[];
       if (Array.isArray(next) && next.length > 0) {
         catList = next;
+        syncExternalSpriteHints(next);
         applyState();
       }
     } catch {}

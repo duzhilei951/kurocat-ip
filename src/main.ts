@@ -10,7 +10,12 @@ import {
   type TailKeyMode,
 } from './tailKeyTypes';
 import type { KuroCatEngine, PeekEdge } from './catEngine';
-import { isSpriteBreed } from './breeds';
+import {
+  isSpriteBreed,
+  registerExternalSpritePacks,
+  syncExternalSpriteHints,
+  type ExternalSpritePack,
+} from './breeds';
 import { catAudio } from './audio';
 import {
   AgentCompanionController,
@@ -2821,9 +2826,10 @@ async function triggerManualUpdateCheck(): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   try {
-    const [loadedSettings, loadedCats, loadedVer, resolvedLoc, loadedAdmin] = await Promise.all([
+    const [loadedSettings, loadedCats, loadedPacks, loadedVer, resolvedLoc, loadedAdmin] = await Promise.all([
       invoke<AppSettings>('get_settings'),
       invoke<CatSkinConfig[]>('get_cats'),
+      invoke<ExternalSpritePack[]>('get_sprite_packs').catch(() => []),
       invoke<string>('get_app_version'),
       invoke<string>('get_resolved_locale').catch(() => ''),
       invoke<{ supported: boolean; elevated: boolean }>('get_admin_status').catch(() => ({
@@ -2834,8 +2840,10 @@ async function bootstrap(): Promise<void> {
     settings = loadedSettings;
     adminStatus = loadedAdmin;
     lastKnownLockState = settings.clickThroughLocked;
+    registerExternalSpritePacks(loadedPacks);
     if (Array.isArray(loadedCats) && loadedCats.length > 0) {
       catList = loadedCats;
+      syncExternalSpriteHints(loadedCats);
     }
     if (loadedVer) {
       appVersion = loadedVer;
@@ -3090,9 +3098,15 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  await listen<ExternalSpritePack[]>('kuro-sprite-packs', (ev) => {
+    registerExternalSpritePacks(ev.payload);
+    syncMenuUI();
+  });
+
   await listen<CatSkinConfig[]>('kuro-cats', (ev) => {
     if (Array.isArray(ev.payload) && ev.payload.length > 0) {
       catList = ev.payload;
+      syncExternalSpriteHints(ev.payload);
       syncMenuUI();
     }
   });

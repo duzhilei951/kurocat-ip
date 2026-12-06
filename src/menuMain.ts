@@ -1,6 +1,6 @@
 import './style.css';
 import { syncDeskOptions } from './deskOptions';
-import { isSpriteBreed } from './breeds';
+import { isSpriteBreed, syncExternalSpriteHints } from './breeds';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { DEFAULT_TAIL_KEY_IDS, type KeyboardOrientation, type TailKeyMode } from './tailKeyTypes';
@@ -2278,6 +2278,7 @@ async function bootstrap(): Promise<void> {
     }
     if (Array.isArray(loadedCats) && loadedCats.length > 0) {
       catList = loadedCats;
+      syncExternalSpriteHints(loadedCats);
     }
     if (ver) {
       currentAppVersion = ver;
@@ -2703,6 +2704,7 @@ async function bootstrap(): Promise<void> {
   await listen<CatSkinConfig[]>('kuro-cats', (ev) => {
     if (Array.isArray(ev.payload) && ev.payload.length > 0) {
       catList = ev.payload;
+      syncExternalSpriteHints(ev.payload);
       syncUI();
     }
   });
@@ -2767,6 +2769,7 @@ async function bootstrap(): Promise<void> {
       }
       if (Array.isArray(latestCats) && latestCats.length > 0) {
         catList = latestCats;
+        syncExternalSpriteHints(latestCats);
       }
       if (cachedUpd) {
         cachedUpdateInfo = cachedUpd;

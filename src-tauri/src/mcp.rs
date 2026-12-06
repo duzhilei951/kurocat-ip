@@ -1,6 +1,7 @@
 use crate::cats::{
-    all_cats, cat_exists, cat_schema_guide, cats_path, delete_custom_cat, patch_custom_cat,
-    sanitize_cat_id, upsert_custom_cat, CatSkinConfig,
+    all_cats, cat_exists, cat_schema_guide, cats_path, delete_custom_cat,
+    load_external_sprite_packs, patch_custom_cat, sanitize_cat_id, sprites_dir,
+    upsert_custom_cat, CatSkinConfig,
 };
 use crate::config::{load_settings, save_settings};
 use serde::{Deserialize, Serialize};
@@ -1903,10 +1904,24 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "list_cats",
-            "description": "List all available KuroCat skins (built-in cats, 'dafeiyu', 'xiaoxiyue', 'xiaonuangyang', and custom cats) and show which skin is currently active on screen.",
+            "description": "List all available KuroCat skins (built-in cats, 'dafeiyu', 'xiaoxiyue', 'xiaonuangyang', external sprite packs in spritesDir, and custom cats) and show which skin is currently active on screen.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "reload_sprite_packs",
+            "description": "Rescan external 2D sprite packs in appDataDir/sprites/<id>/ and hot-reload all windows without restarting KuroCat. Optionally activate one immediately via 'activateId'.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "activateId": {
+                        "type": "string",
+                        "description": "Optional external sprite pack ID to activate right after reloading."
+                    }
+                },
                 "additionalProperties": false
             }
         },
@@ -2114,8 +2129,49 @@ fn execute_tool(
             ok_text(json!({
                 "activeCatId": settings.cat_breed,
                 "storagePath": cats_path().to_string_lossy(),
+                "spritesDir": sprites_dir().to_string_lossy(),
                 "count": cats.len(),
                 "cats": cats
+            }))
+        }
+        "reload_sprite_packs" => {
+            let packs = load_external_sprite_packs();
+            let mut activated_id: Option<String> = None;
+            if let Some(id_raw) = args.get("activateId").and_then(|v| v.as_str()) {
+                let id = sanitize_cat_id(id_raw);
+                if !cat_exists(&id) {
+                    let ids: Vec<String> = all_cats().into_iter().map(|c| c.id).collect();
+                    return err_text(&format!(
+                        "Sprite pack or cat '{}' not found after rescan. Available IDs: {:?}",
+                        id, ids
+                    ));
+                }
+                let mut s = load_settings();
+                s.cat_breed = id.clone();
+                save_settings(&s);
+                activated_id = Some(id);
+            }
+            on_change();
+            let summaries: Vec<Value> = packs
+                .iter()
+                .map(|p| {
+                    json!({
+                        "id": p.id,
+                        "name": p.name,
+                        "emoji": p.emoji,
+                        "hasBlink": p.blink_url.is_some(),
+                        "hasShy": p.shy_url.is_some(),
+                        "hasHappy": p.happy_url.is_some(),
+                        "hasCross": p.cross_url.is_some(),
+                    })
+                })
+                .collect();
+            ok_text(json!({
+                "status": "reloaded",
+                "spritesDir": sprites_dir().to_string_lossy(),
+                "count": summaries.len(),
+                "activatedId": activated_id,
+                "packs": summaries
             }))
         }
         "get_cat_schema" => ok_text(cat_schema_guide()),

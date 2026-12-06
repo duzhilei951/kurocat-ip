@@ -238,6 +238,7 @@ fn format_sse_frame(event_name: &str, json_data: &str) -> String {
 fn build_state_snapshot_json(app: &AppHandle) -> String {
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
     let cats = all_cats();
+    let sprite_packs = crate::cats::load_external_sprite_packs();
     let privacy = OBS_PRIVACY_ACTIVE.load(Ordering::Relaxed);
     let game_active = OBS_GAME_ACTIVE.load(Ordering::Relaxed);
     let tablet_active = OBS_TABLET_ACTIVE.load(Ordering::Relaxed);
@@ -247,6 +248,7 @@ fn build_state_snapshot_json(app: &AppHandle) -> String {
         "settings": settings,
         "resolvedLocale": resolved_locale,
         "cats": cats,
+        "spritePacks": sprite_packs,
         "privacy": privacy,
         "gameActive": game_active,
         "tabletActive": tablet_active,

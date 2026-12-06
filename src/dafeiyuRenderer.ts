@@ -13,7 +13,14 @@ import xnShyUrl from './assets/xiaonuangyang/shy.webp';
 import xnHappyUrl from './assets/xiaonuangyang/happy.webp';
 import xnCrossUrl from './assets/xiaonuangyang/cross.webp';
 
-export type SpriteCharacterId = 'dafeiyu' | 'xiaoxiyue' | 'xiaonuangyang';
+import {
+  getExternalSpritePack,
+  getExternalSpritePacksVersion,
+  isBuiltinSpriteBreed,
+} from './breeds';
+
+export type SpriteCharacterId = string;
+type ArmStyle = 'sailor' | 'striped_overall' | 'toddler_short' | 'solid_sleeve' | 'paw';
 
 export interface DaFeiYuLayout {
   logicalW: number;
@@ -95,9 +102,19 @@ interface CharacterProfile {
   cheeks: readonly [readonly [number, number], readonly [number, number]];
   headTopNormY: number;
   hasTail: boolean;
-  armStyle: 'sailor' | 'striped_overall' | 'toddler_short';
+  armStyle: ArmStyle;
+  sleeveColor: string;
+  sleeveStripeColor: string;
+  sleeveCuffColor: string;
+  sleeveOutlineColor: string;
+  skinColor: string;
+  skinHighlightColor: string;
+  skinShadowColor: string;
+  skinOutlineColor: string;
+  rippleColor: string;
   particleHeart: string;
   particleSparkle: string;
+  liveEyesEnabled: boolean;
   eyeGazeCenter: readonly [number, number];
   eyeIrisPalette: {
     scleraTop: string;
@@ -114,7 +131,7 @@ interface CharacterProfile {
   metrics: (id: '65' | '98' | '108' | 'macbook') => CharacterLayoutMetrics;
 }
 
-const CHARACTER_PROFILES: Record<SpriteCharacterId, CharacterProfile> = {
+const CHARACTER_PROFILES: Record<'dafeiyu' | 'xiaoxiyue' | 'xiaonuangyang', CharacterProfile> = {
   dafeiyu: {
     shL: [0.39, 0.653],
     shR: [0.61, 0.653],
@@ -127,8 +144,18 @@ const CHARACTER_PROFILES: Record<SpriteCharacterId, CharacterProfile> = {
     headTopNormY: 0.165,
     hasTail: true,
     armStyle: 'sailor',
+    sleeveColor: '#272b4b',
+    sleeveStripeColor: '#cdd4e8',
+    sleeveCuffColor: '#31365e',
+    sleeveOutlineColor: '#181a2e',
+    skinColor: '#fde7df',
+    skinHighlightColor: '#fff5f0',
+    skinShadowColor: '#f1cfc4',
+    skinOutlineColor: '#3d2c35',
+    rippleColor: '#67d8ff',
     particleHeart: '💙',
     particleSparkle: '💧',
+    liveEyesEnabled: true,
     eyeGazeCenter: [0.49, 0.495],
     eyeIrisPalette: {
       scleraTop: '#c0b4c8',
@@ -230,8 +257,18 @@ const CHARACTER_PROFILES: Record<SpriteCharacterId, CharacterProfile> = {
     headTopNormY: 0.065,
     hasTail: false,
     armStyle: 'striped_overall',
+    sleeveColor: '#688fba',
+    sleeveStripeColor: '#eef4fb',
+    sleeveCuffColor: '#dce8f6',
+    sleeveOutlineColor: '#405673',
+    skinColor: '#fbd0b4',
+    skinHighlightColor: '#ffe4d0',
+    skinShadowColor: '#eeb898',
+    skinOutlineColor: '#97624c',
+    rippleColor: '#ffb56b',
     particleHeart: '🧡',
     particleSparkle: '✨',
+    liveEyesEnabled: true,
     eyeGazeCenter: [0.505, 0.383],
     eyeIrisPalette: {
       scleraTop: '#cfc3c7',
@@ -329,8 +366,18 @@ const CHARACTER_PROFILES: Record<SpriteCharacterId, CharacterProfile> = {
     headTopNormY: 0.075,
     hasTail: false,
     armStyle: 'toddler_short',
+    sleeveColor: '#29292d',
+    sleeveStripeColor: '#52525b',
+    sleeveCuffColor: '#18181b',
+    sleeveOutlineColor: '#18181b',
+    skinColor: '#fbd0b4',
+    skinHighlightColor: '#ffe4d0',
+    skinShadowColor: '#eeb898',
+    skinOutlineColor: '#9b6750',
+    rippleColor: '#ffd166',
     particleHeart: '💛',
     particleSparkle: '☀️',
+    liveEyesEnabled: true,
     eyeGazeCenter: [0.530, 0.452],
     eyeIrisPalette: {
       scleraTop: '#d3c2bb',
@@ -418,8 +465,146 @@ const CHARACTER_PROFILES: Record<SpriteCharacterId, CharacterProfile> = {
   },
 };
 
+function normalizeArmStyle(raw?: string | null): ArmStyle {
+  const s = (raw ?? '').trim().toLowerCase();
+  if (s === 'sailor') return 'sailor';
+  if (s === 'striped' || s === 'striped_overall') return 'striped_overall';
+  if (s === 'solid' || s === 'solid_sleeve' || s === 'long_sleeve') return 'solid_sleeve';
+  if (s === 'paw') return 'paw';
+  return 'toddler_short';
+}
+
+function buildExternalProfile(id: string): CharacterProfile {
+  const pack = getExternalSpritePack(id);
+  const m = pack?.manifest;
+  const fallback = CHARACTER_PROFILES.xiaoxiyue;
+  const drawWBase =
+    typeof m?.drawW === 'number' && Number.isFinite(m.drawW)
+      ? Math.max(180, Math.min(320, m.drawW))
+      : 250;
+  const baseCharYBase =
+    typeof m?.baseCharY === 'number' && Number.isFinite(m.baseCharY)
+      ? Math.max(330, Math.min(430, m.baseCharY))
+      : 390;
+  const eyeL: readonly [number, number] =
+    Array.isArray(m?.eyeL) && m.eyeL.length === 2 ? [m.eyeL[0], m.eyeL[1]] : [0.41, 0.42];
+  const eyeR: readonly [number, number] =
+    Array.isArray(m?.eyeR) && m.eyeR.length === 2 ? [m.eyeR[0], m.eyeR[1]] : [0.59, 0.42];
+  const shL: readonly [number, number] =
+    Array.isArray(m?.shL) && m.shL.length === 2 ? [m.shL[0], m.shL[1]] : [0.36, 0.60];
+  const shR: readonly [number, number] =
+    Array.isArray(m?.shR) && m.shR.length === 2 ? [m.shR[0], m.shR[1]] : [0.64, 0.60];
+  const cheeks: readonly [readonly [number, number], readonly [number, number]] =
+    Array.isArray(m?.cheeks) && m.cheeks.length === 2
+      ? [
+          [m.cheeks[0][0], m.cheeks[0][1]],
+          [m.cheeks[1][0], m.cheeks[1][1]],
+        ]
+      : [
+          [Math.max(0.2, eyeL[0] - 0.03), Math.min(0.75, eyeL[1] + 0.058)],
+          [Math.min(0.8, eyeR[0] + 0.03), Math.min(0.75, eyeR[1] + 0.058)],
+        ];
+  const eyes: ReadonlyArray<EyeSocketSpec> = Array.isArray(m?.eyes)
+    ? m.eyes
+        .filter((e) => e && Array.isArray(e.pts) && e.pts.length >= 3)
+        .map((e) => ({
+          side: e.side < 0 ? -1 : 1,
+          ix: e.ix,
+          iy: e.iy,
+          irx: e.irx,
+          iry: e.iry,
+          pts: e.pts.map((pt: readonly [number, number]) => [pt[0], pt[1]] as const),
+        }))
+    : [];
+  const pal = m?.eyeIrisPalette;
+  const sleeveColor = m?.sleeveColor || m?.accentColor || '#688fba';
+  const skinColor = m?.skinColor || '#fbd0b4';
+
+  return {
+    shL,
+    shR,
+    eyeL,
+    eyeR,
+    cheeks,
+    headTopNormY:
+      typeof m?.headTopNormY === 'number' && Number.isFinite(m.headTopNormY)
+        ? Math.max(0.02, Math.min(0.35, m.headTopNormY))
+        : 0.08,
+    hasTail: false,
+    armStyle: normalizeArmStyle(m?.armStyle),
+    sleeveColor,
+    sleeveStripeColor: m?.sleeveStripeColor || '#eef4fb',
+    sleeveCuffColor: m?.sleeveCuffColor || sleeveColor,
+    sleeveOutlineColor: m?.sleeveOutlineColor || '#334155',
+    skinColor,
+    skinHighlightColor: m?.skinHighlightColor || '#ffe8d8',
+    skinShadowColor: m?.skinShadowColor || '#eab495',
+    skinOutlineColor: m?.skinOutlineColor || '#8d5d48',
+    rippleColor: m?.rippleColor || m?.accentColor || '#ff9fc4',
+    particleHeart: m?.particleHeart || '🧡',
+    particleSparkle: m?.particleSparkle || '✨',
+    liveEyesEnabled: Boolean(m?.liveEyesEnabled && eyes.length >= 2),
+    eyeGazeCenter: [(eyeL[0] + eyeR[0]) * 0.5, (eyeL[1] + eyeR[1]) * 0.5],
+    eyeIrisPalette: {
+      scleraTop: pal?.scleraTop || fallback.eyeIrisPalette.scleraTop,
+      scleraMid: pal?.scleraMid || fallback.eyeIrisPalette.scleraMid,
+      scleraBottom: pal?.scleraBottom || fallback.eyeIrisPalette.scleraBottom,
+      outerRing: pal?.outerRing || fallback.eyeIrisPalette.outerRing,
+      irisTop: pal?.irisTop || fallback.eyeIrisPalette.irisTop,
+      irisMid: pal?.irisMid || fallback.eyeIrisPalette.irisMid,
+      irisBottom: pal?.irisBottom || fallback.eyeIrisPalette.irisBottom,
+      pupil: pal?.pupil || fallback.eyeIrisPalette.pupil,
+      lowerGlow: pal?.lowerGlow || fallback.eyeIrisPalette.lowerGlow,
+    },
+    eyes,
+    metrics: (layoutId) => {
+      if (layoutId === '108') {
+        return {
+          charX: 274,
+          baseCharY: baseCharYBase,
+          drawW: drawWBase + 4,
+          mouseShiftTyping: -82,
+          mouseShiftIdle: -116,
+          typingShiftAmp: 20,
+          maxMouseReach: 118,
+          maxTypingReach: 110,
+        };
+      }
+      if (layoutId === '98') {
+        return {
+          charX: 240,
+          baseCharY: baseCharYBase,
+          drawW: drawWBase + 2,
+          mouseShiftTyping: -60,
+          mouseShiftIdle: -80,
+          typingShiftAmp: 17,
+          maxMouseReach: 112,
+          maxTypingReach: 104,
+        };
+      }
+      return {
+        charX: 200,
+        baseCharY: baseCharYBase,
+        drawW: drawWBase,
+        mouseShiftTyping: -36,
+        mouseShiftIdle: -42,
+        typingShiftAmp: 13,
+        maxMouseReach: 106,
+        maxTypingReach: 98,
+      };
+    },
+  };
+}
+
+function getCharacterProfile(id: string): CharacterProfile {
+  if (id === 'dafeiyu' || id === 'xiaoxiyue' || id === 'xiaonuangyang') {
+    return CHARACTER_PROFILES[id];
+  }
+  return buildExternalProfile(id);
+}
+
 function normalizeSpriteChar(id: string): SpriteCharacterId {
-  if (id === 'xiaoxiyue' || id === 'xiaonuangyang') return id;
+  if (isBuiltinSpriteBreed(id) || getExternalSpritePack(id)) return id;
   return 'dafeiyu';
 }
 
@@ -428,7 +613,7 @@ function resolveBigFishLayoutMetrics(
   layout: DaFeiYuLayout,
 ): CharacterLayoutMetrics {
   const id = layout.keyboardLayout ?? (layout.is108 ? '108' : '65');
-  return CHARACTER_PROFILES[character].metrics(id);
+  return getCharacterProfile(character).metrics(id);
 }
 
 interface HandState {
@@ -467,6 +652,7 @@ type SpriteExprKey = 'idle' | 'blink' | 'shy' | 'happy' | 'cross';
  */
 export class DaFeiYuRenderer {
   private sprites: Record<SpriteExprKey, HTMLImageElement> | null = null;
+  private loadedPacksVersion = -1;
   private hairBangsCanvas: HTMLCanvasElement | null = null;
   private hairBangsAttempted = false;
   private character: SpriteCharacterId = 'dafeiyu';
@@ -540,7 +726,12 @@ export class DaFeiYuRenderer {
 
   public setCharacter(id: string): void {
     const next = normalizeSpriteChar(id);
-    if (this.character === next) return;
+    if (this.character === next) {
+      if (!isBuiltinSpriteBreed(next) && this.loadedPacksVersion !== getExternalSpritePacksVersion()) {
+        this.releaseSprites();
+      }
+      return;
+    }
     this.releaseSprites();
     this.character = next;
     this.leftHand.heldVks.clear();
@@ -577,7 +768,7 @@ export class DaFeiYuRenderer {
   }
 
   public hasTail(): boolean {
-    return CHARACTER_PROFILES[this.character].hasTail;
+    return getCharacterProfile(this.character).hasTail;
   }
 
   public isAnimating(now: number = performance.now()): boolean {
@@ -595,6 +786,10 @@ export class DaFeiYuRenderer {
   }
 
   private ensureSprites(): Record<SpriteExprKey, HTMLImageElement> {
+    const curVer = getExternalSpritePacksVersion();
+    if (this.sprites && !isBuiltinSpriteBreed(this.character) && this.loadedPacksVersion !== curVer) {
+      this.releaseSprites();
+    }
     if (!this.sprites) {
       const mk = (src: string) => {
         const img = new Image();
@@ -602,6 +797,7 @@ export class DaFeiYuRenderer {
         img.src = src;
         return img;
       };
+      this.loadedPacksVersion = curVer;
       if (this.character === 'xiaoxiyue') {
         this.sprites = {
           idle: mk(xyIdleUrl),
@@ -618,6 +814,25 @@ export class DaFeiYuRenderer {
           happy: mk(xnHappyUrl),
           cross: mk(xnCrossUrl),
         };
+      } else if (this.character !== 'dafeiyu') {
+        const ext = getExternalSpritePack(this.character);
+        if (ext) {
+          this.sprites = {
+            idle: mk(ext.idleUrl),
+            blink: mk(ext.blinkUrl || ext.idleUrl),
+            shy: mk(ext.shyUrl || ext.idleUrl),
+            happy: mk(ext.happyUrl || ext.idleUrl),
+            cross: mk(ext.crossUrl || ext.shyUrl || ext.idleUrl),
+          };
+        } else {
+          this.sprites = {
+            idle: mk(idleUrl),
+            blink: mk(blinkUrl),
+            shy: mk(shyUrl),
+            happy: mk(happyUrl),
+            cross: mk(shyUrl),
+          };
+        }
       } else {
         this.sprites = {
           idle: mk(idleUrl),
@@ -797,7 +1012,7 @@ export class DaFeiYuRenderer {
 
   public update(dt: number, now: number, layout: DaFeiYuLayout): void {
     this.bodyBob *= Math.exp(-12 * dt);
-    const prof = CHARACTER_PROFILES[this.character];
+    const prof = getCharacterProfile(this.character);
 
     const sleepAmt = Math.max(0, Math.min(1, layout.sleepAmount ?? 0));
     const curiousAmt = Math.max(0, Math.min(1, layout.curiousAmount ?? 0));
@@ -1084,7 +1299,7 @@ export class DaFeiYuRenderer {
 
   public getHeadWorldAnchor(now: number, layout: DaFeiYuLayout): { x: number; y: number } {
     const g = this.computeGeom(now, layout);
-    const prof = CHARACTER_PROFILES[this.character];
+    const prof = getCharacterProfile(this.character);
     return g.spritePointToWorld(0.5, prof.headTopNormY + 0.08);
   }
 
@@ -1170,11 +1385,12 @@ export class DaFeiYuRenderer {
     gazeY: number,
     idleImg: HTMLImageElement,
   ): void {
+    const prof = getCharacterProfile(this.character);
+    if (!prof.liveEyesEnabled || prof.eyes.length === 0) return;
     const gazeMag = Math.hypot(gazeX, gazeY);
     const alpha = Math.min(1, gazeMag / 0.55);
     if (alpha <= 0.02) return;
 
-    const prof = CHARACTER_PROFILES[this.character];
     const pal = prof.eyeIrisPalette;
     const isDafeiyu = this.character === 'dafeiyu';
 
@@ -1275,7 +1491,7 @@ export class DaFeiYuRenderer {
     layout: DaFeiYuLayout,
     peekAmount = 0,
   ): void {
-    const prof = CHARACTER_PROFILES[this.character];
+    const prof = getCharacterProfile(this.character);
     const g = this.computeGeom(now, layout);
     const sleepAmt = Math.max(0, Math.min(1, layout.sleepAmount ?? 0));
     const crossAmt = Math.max(0, Math.min(1, layout.crossAmount ?? 0));
@@ -1389,7 +1605,7 @@ export class DaFeiYuRenderer {
     now: number,
     layout: DaFeiYuLayout,
   ): void {
-    const prof = CHARACTER_PROFILES[this.character];
+    const prof = getCharacterProfile(this.character);
     const g = this.computeGeom(now, layout);
     const shL = g.spritePointToWorld(prof.shL[0], prof.shL[1]);
     const shR = g.spritePointToWorld(prof.shR[0], prof.shR[1]);
@@ -1415,12 +1631,7 @@ export class DaFeiYuRenderer {
     for (const rp of this.ripples) {
       ctx.save();
       ctx.globalAlpha = rp.life * (prof.hasTail ? 0.82 : 0.55);
-      ctx.strokeStyle =
-        this.character === 'dafeiyu'
-          ? '#67d8ff'
-          : this.character === 'xiaoxiyue'
-            ? '#ffb56b'
-            : '#ffd166';
+      ctx.strokeStyle = prof.rippleColor;
       ctx.lineWidth = prof.hasTail ? 2.4 : 1.8;
       ctx.beginPath();
       ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.55, 0, 0, Math.PI * 2);
@@ -1727,7 +1938,8 @@ export class DaFeiYuRenderer {
     squash: number,
     maxLen: number,
   ): void {
-    const style = CHARACTER_PROFILES[this.character].armStyle;
+    const prof = getCharacterProfile(this.character);
+    const style = prof.armStyle;
     if (style === 'sailor') {
       this.drawChubbyArm(ctx, sx, sy, targetX, targetY, side, squash, maxLen);
       return;
@@ -1748,8 +1960,7 @@ export class DaFeiYuRenderer {
 
     ctx.save();
 
-    if (style === 'striped_overall') {
-      // 小喜悦: blue-and-white striped rolled sleeve + soft denim cuff + plump cute child hand
+    if (style === 'striped_overall' || style === 'solid_sleeve' || style === 'paw') {
       const wristDist = Math.max(14, len - 10);
       const wx = sx + ux * wristDist;
       const wy = sy + uy * wristDist;
@@ -1771,31 +1982,30 @@ export class DaFeiYuRenderer {
       armPath();
       ctx.clip();
       const baseGrad = ctx.createLinearGradient(sx, sy, wx, wy);
-      baseGrad.addColorStop(0, '#6288b5');
-      baseGrad.addColorStop(0.5, '#7ba2ce');
-      baseGrad.addColorStop(1, '#688fba');
+      baseGrad.addColorStop(0, prof.sleeveColor);
+      baseGrad.addColorStop(0.5, prof.sleeveColor);
+      baseGrad.addColorStop(1, prof.sleeveCuffColor);
       ctx.fillStyle = baseGrad;
       ctx.fillRect(Math.min(sx, wx) - 30, Math.min(sy, wy) - 30, Math.abs(wx - sx) + 60, Math.abs(wy - sy) + 60);
 
-      // Soft longitudinal blue/cream stripes along sleeve
-      ctx.strokeStyle = '#eef4fb';
-      ctx.lineWidth = 2.4;
-      for (const frac of [-0.55, 0, 0.55]) {
-        ctx.beginPath();
-        ctx.moveTo(sx + nx * (rSh * frac), sy + ny * (rSh * frac));
-        ctx.quadraticCurveTo(midX + nx * (10.0 * frac), midY + ny * (10.0 * frac), wx + nx * (rCuff * frac), wy + ny * (rCuff * frac));
-        ctx.stroke();
+      if (style === 'striped_overall') {
+        ctx.strokeStyle = prof.sleeveStripeColor;
+        ctx.lineWidth = 2.4;
+        for (const frac of [-0.55, 0, 0.55]) {
+          ctx.beginPath();
+          ctx.moveTo(sx + nx * (rSh * frac), sy + ny * (rSh * frac));
+          ctx.quadraticCurveTo(midX + nx * (10.0 * frac), midY + ny * (10.0 * frac), wx + nx * (rCuff * frac), wy + ny * (rCuff * frac));
+          ctx.stroke();
+        }
       }
       ctx.restore();
 
-      // Seamless rounded shoulder cap matching striped shirt
-      ctx.fillStyle = '#6288b5';
+      ctx.fillStyle = prof.sleeveColor;
       ctx.beginPath();
       ctx.arc(sx, sy, rSh - 0.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Sleeve contour
-      ctx.strokeStyle = '#405673';
+      ctx.strokeStyle = prof.sleeveOutlineColor;
       ctx.lineWidth = 2.0;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -1805,20 +2015,21 @@ export class DaFeiYuRenderer {
       ctx.quadraticCurveTo(midX - nx * 10.0, midY - ny * 10.0, wx - nx * rCuff, wy - ny * rCuff);
       ctx.stroke();
 
-      // Rolled cuff band at wrist
-      ctx.save();
-      ctx.translate(wx, wy);
-      ctx.rotate(ang + Math.PI / 2);
-      ctx.fillStyle = '#dce8f6';
-      ctx.strokeStyle = '#405673';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.roundRect(-rCuff - 0.5, -3.5, (rCuff + 0.5) * 2, 7.0, 3.5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+      if (style !== 'paw') {
+        ctx.save();
+        ctx.translate(wx, wy);
+        ctx.rotate(ang + Math.PI / 2);
+        ctx.fillStyle = prof.sleeveCuffColor;
+        ctx.strokeStyle = prof.sleeveOutlineColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(-rCuff - 0.5, -3.5, (rCuff + 0.5) * 2, 7.0, 3.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
     } else {
-      // 小暖阳: dark charcoal short-sleeve knit cuff + plump bare toddler arm
+      // Short-sleeve cuff + bare arm matching character palette
       const armStart = 4;
       const ax = sx + ux * armStart;
       const ay = sy + uy * armStart;
@@ -1831,9 +2042,9 @@ export class DaFeiYuRenderer {
       const midY = (ay + wy) * 0.5 + ny * (sgn * 2.0);
 
       const skinGrad = ctx.createLinearGradient(ax - nx * rSh, ay - ny * rSh, wx + nx * rWr, wy + ny * rWr);
-      skinGrad.addColorStop(0, '#ffe4d0');
-      skinGrad.addColorStop(0.55, '#fbd0b4');
-      skinGrad.addColorStop(1, '#eeb898');
+      skinGrad.addColorStop(0, prof.skinHighlightColor);
+      skinGrad.addColorStop(0.55, prof.skinColor);
+      skinGrad.addColorStop(1, prof.skinShadowColor);
 
       ctx.beginPath();
       ctx.moveTo(ax + nx * rSh, ay + ny * rSh);
@@ -1844,7 +2055,7 @@ export class DaFeiYuRenderer {
       ctx.fillStyle = skinGrad;
       ctx.fill();
 
-      ctx.strokeStyle = '#9b6750';
+      ctx.strokeStyle = prof.skinOutlineColor;
       ctx.lineWidth = 1.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -1854,12 +2065,11 @@ export class DaFeiYuRenderer {
       ctx.quadraticCurveTo(midX - nx * 8.4, midY - ny * 8.4, wx - nx * rWr, wy - ny * rWr);
       ctx.stroke();
 
-      // Knit short-sleeve cuff cap smoothly sealing shoulder opening at any arm angle
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(ang + Math.PI / 2);
-      ctx.fillStyle = '#29292d';
-      ctx.strokeStyle = '#18181b';
+      ctx.fillStyle = prof.sleeveColor;
+      ctx.strokeStyle = prof.sleeveOutlineColor;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.ellipse(0, 0, 10.8, 7.2, 0, 0, Math.PI * 2);
@@ -1868,33 +2078,48 @@ export class DaFeiYuRenderer {
       ctx.restore();
     }
 
-    // Plump soft 3D-chibi child hand (round baby mitten paw with warm gradient + specular highlight)
+    // Plump soft 3D-chibi hand / paw matching character skin & outline palette
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(ang);
     const rx = 8.4 * (1 + squash * 0.14);
     const ry = 8.0 * (1 - squash * 0.10);
     const handGrad = ctx.createRadialGradient(-2.0, -2.0, 1.0, 0.5, 0.5, rx * 1.15);
-    handGrad.addColorStop(0, '#fff0e5');
-    handGrad.addColorStop(0.45, '#ffe0cc');
-    handGrad.addColorStop(1, '#f1b99b');
+    handGrad.addColorStop(0, prof.skinHighlightColor);
+    handGrad.addColorStop(0.45, prof.skinColor);
+    handGrad.addColorStop(1, prof.skinShadowColor);
     ctx.fillStyle = handGrad;
-    ctx.strokeStyle = '#97624c';
+    ctx.strokeStyle = prof.skinOutlineColor;
     ctx.lineWidth = 1.9;
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Soft knuckle blush + glossy baby highlight
-    ctx.fillStyle = 'rgba(244, 152, 138, 0.28)';
-    ctx.beginPath();
-    ctx.ellipse(1.5, 2.2, 4.2, 2.0, 0.1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.beginPath();
-    ctx.arc(-2.3, -2.3, 2.2, 0, Math.PI * 2);
-    ctx.fill();
+    if (style === 'paw') {
+      ctx.fillStyle = prof.sleeveStripeColor;
+      ctx.beginPath();
+      ctx.ellipse(-0.5, 0.4, 3.2, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (const [tx, ty] of [
+        [2.6, -2.6],
+        [3.6, 0.2],
+        [2.6, 2.8],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(tx, ty, 1.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = 'rgba(244, 152, 138, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(1.5, 2.2, 4.2, 2.0, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.beginPath();
+      ctx.arc(-2.3, -2.3, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
 
     ctx.restore();
@@ -2027,7 +2252,8 @@ export class DaFeiYuRenderer {
     const alpha = Math.max(0, Math.min(1, (peekP - 0.22) / 0.38));
     if (alpha <= 0.001) return;
 
-    const style = CHARACTER_PROFILES[this.character].armStyle;
+    const prof = getCharacterProfile(this.character);
+    const style = prof.armStyle;
     const dir = isLeft ? 1 : -1;
     const slide = (1 - Math.min(1, peekP)) * 24;
 
@@ -2097,22 +2323,24 @@ export class DaFeiYuRenderer {
         ctx.beginPath();
         ctx.ellipse(6.1, 0, 3.2, 9.4, 0, 0, Math.PI * 2);
         ctx.fill();
-      } else if (style === 'striped_overall') {
-        ctx.fillStyle = '#688fba';
-        ctx.strokeStyle = '#405673';
+      } else if (style === 'striped_overall' || style === 'solid_sleeve' || style === 'paw') {
+        ctx.fillStyle = prof.sleeveColor;
+        ctx.strokeStyle = prof.sleeveOutlineColor;
         ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.roundRect(-18, -9.5, 24, 19, 4);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#dce8f6';
-        ctx.beginPath();
-        ctx.roundRect(2, -10.2, 6, 20.4, 3);
-        ctx.fill();
-        ctx.stroke();
+        if (style !== 'paw') {
+          ctx.fillStyle = prof.sleeveCuffColor;
+          ctx.beginPath();
+          ctx.roundRect(2, -10.2, 6, 20.4, 3);
+          ctx.fill();
+          ctx.stroke();
+        }
       } else {
-        ctx.fillStyle = '#fbd0b4';
-        ctx.strokeStyle = '#9b6750';
+        ctx.fillStyle = prof.skinColor;
+        ctx.strokeStyle = prof.skinOutlineColor;
         ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.roundRect(-18, -8.2, 26, 16.4, 6);
@@ -2120,8 +2348,8 @@ export class DaFeiYuRenderer {
         ctx.stroke();
       }
 
-      const handColor = style === 'sailor' ? '#fde7df' : '#ffe0cc';
-      const handOutline = style === 'sailor' ? '#3d2c35' : '#97624c';
+      const handColor = style === 'sailor' ? '#fde7df' : prof.skinColor;
+      const handOutline = style === 'sailor' ? '#3d2c35' : prof.skinOutlineColor;
       ctx.fillStyle = handColor;
       ctx.strokeStyle = handOutline;
       ctx.lineWidth = 2.0;

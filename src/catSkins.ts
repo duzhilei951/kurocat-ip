@@ -127,6 +127,7 @@ export interface CatSkinConfig {
   bodyChubbiness?: number;
 
   spots?: CatSpot[];
+  spritePack?: boolean;
 }
 
 export interface ResolvedSkin {
