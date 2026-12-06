@@ -596,8 +596,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.activate:
         try:
             mcp_result = mcp_reload_and_activate(args.id, port=args.mcp_port)
-        except urllib.error.URLError as exc:
-            mcp_result = {"warning": f"Could not reach KuroCat MCP on port {args.mcp_port}: {exc}"}
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            mcp_result = {
+                "status": "installed_manual_switch",
+                "hint": "形象包已成功安装到 sprites 目录。当前未检测到 MCP 连接（可能手动关闭了 MCP 或桌宠尚未运行）；无需重启或编译，直接在桌宠右键菜单里点选新形象即可生效。",
+                "detail": str(exc),
+            }
 
     summary = {
         "id": args.id,
