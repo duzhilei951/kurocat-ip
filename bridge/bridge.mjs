@@ -137,7 +137,13 @@ async function mcp(method, params, name) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
   });
-  let res = await doFetch();
+  let res;
+  try {
+    res = await doFetch();
+  } catch {
+    loadOrigin();
+    res = await doFetch();
+  }
   if (res.status === 401) {
     await issueToken(true);
     headers.authorization = `Bearer ${token}`;
@@ -181,6 +187,7 @@ async function pollOnce() {
       }
       lastT3AliveAt = Date.now();
     } catch (err) {
+      loadOrigin();
       if (Date.now() - lastPollErrorAt > 30_000) {
         lastPollErrorAt = Date.now();
         log(`poll ${name} failed: ${err.message}`);
@@ -317,6 +324,7 @@ async function snapshot() {
       }
     }
   } catch (err) {
+    loadOrigin();
     if (Date.now() - lastPollErrorAt > 30_000) {
       lastPollErrorAt = Date.now();
       log(`snapshot failed: ${err.message}`);
