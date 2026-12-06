@@ -832,7 +832,8 @@ function syncCustomBilingualLabels(): void {
 }
 
 function syncFishingUI(): void {
-  const isDafeiyu = isSpriteBreed(settings.catBreed);
+  const isWhale = settings.catBreed === 'dafeiyu';
+  const isNewSprite = isSpriteBreed(settings.catBreed) && !isWhale;
   const activeFlavor: FishingTreatFlavor = normalizeTreatFlavor(settings.treatFlavor);
 
   if (tabFishingLiveDotEl) {
@@ -840,13 +841,13 @@ function syncFishingUI(): void {
   }
 
   if (fishingCardEl) {
-    fishingCardEl.classList.remove('hidden');
+    fishingCardEl.classList.toggle('hidden', isNewSprite);
   }
   if (dafeiyuFishingNoteEl) {
     dafeiyuFishingNoteEl.textContent = fishingState.crownUnlocked
       ? t('menu.dafeiyu_fishing_note_crown')
       : t('menu.dafeiyu_fishing_note');
-    dafeiyuFishingNoteEl.classList.toggle('hidden', !isDafeiyu);
+    dafeiyuFishingNoteEl.classList.toggle('hidden', !isWhale);
   }
 
   // Secret Easter-egg Golden Crown: completely hidden until actually caught & unlocked!
