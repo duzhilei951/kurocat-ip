@@ -10,6 +10,7 @@ import {
   type TailKeyMode,
 } from './tailKeyTypes';
 import type { KuroCatEngine, PeekEdge } from './catEngine';
+import { isSpriteBreed } from './breeds';
 import { catAudio } from './audio';
 import {
   AgentCompanionController,
@@ -509,7 +510,7 @@ function handleTreatEngineUpdate(source: '2d' | '3d', st: TreatStatusSnapshot): 
 }
 
 function startTreatModeDesktop(flavor?: string): void {
-  if (privacyActive || settings.catBreed === 'dafeiyu') {
+  if (privacyActive || isSpriteBreed(settings.catBreed)) {
     void invoke('set_treat_active', { active: false }).catch(() => {});
     return;
   }
@@ -573,7 +574,7 @@ function buildFishingCallbacks(): DesktopFishingCallbacks {
     },
     onStartTreatFeeding(flavor) {
       stopFishingDesktop();
-      if (settings.catBreed !== 'dafeiyu') {
+      if (!isSpriteBreed(settings.catBreed)) {
         startTreatModeDesktop(flavor);
       }
     },
@@ -1423,7 +1424,7 @@ function schedule3dDisposeIf2D(): void {
 }
 
 function shouldWearHeadphonesNow(): boolean {
-  if (settings.catBreed === 'dafeiyu') return false;
+  if (isSpriteBreed(settings.catBreed)) return false;
   const hm: HeadphoneMode =
     settings.headphoneMode === 'auto' || settings.headphoneMode === 'on'
       ? settings.headphoneMode
@@ -1434,7 +1435,7 @@ function shouldWearHeadphonesNow(): boolean {
 }
 
 function shouldUseTabletNow(): boolean {
-  if (settings.catBreed === 'dafeiyu') return false;
+  if (isSpriteBreed(settings.catBreed)) return false;
   const tm =
     settings.tabletMode === 'mouse' || settings.tabletMode === 'tablet'
       ? settings.tabletMode
@@ -1445,7 +1446,7 @@ function shouldUseTabletNow(): boolean {
 }
 
 function shouldUseGamepadNow(): boolean {
-  if (settings.catBreed === 'dafeiyu') return false;
+  if (isSpriteBreed(settings.catBreed)) return false;
   const gm =
     settings.gamepadMode === 'off' || settings.gamepadMode === 'on'
       ? settings.gamepadMode
@@ -1458,7 +1459,7 @@ function shouldUseGamepadNow(): boolean {
 function wants3DNow(): boolean {
   return (
     settings.renderMode !== '2d' &&
-    settings.catBreed !== 'dafeiyu' &&
+    !isSpriteBreed(settings.catBreed) &&
     !tailPickerOpen &&
     !isWin7Ulw &&
     !webgl3dUnavailable
@@ -1490,7 +1491,7 @@ function syncEngine3DState(): void {
   if (activeCat && !engine3d.isHandoverActive()) {
     engine3d.setCatSkin(activeCat);
   }
-  engine3d.setCollar(activeCat?.id === 'dafeiyu' ? 'none' : collar);
+  engine3d.setCollar(isSpriteBreed(activeCat?.id) ? 'none' : collar);
   engine3d.setNameTag(
     buildNameTagConfigForCat({
       catId: activeCat?.id ?? settings.catBreed,
@@ -2022,7 +2023,7 @@ function syncMenuUI(): void {
     settings.collarColor === 'green'
       ? settings.collarColor
       : 'none';
-  const isDafeiyu = settings.catBreed === 'dafeiyu';
+  const isDafeiyu = isSpriteBreed(settings.catBreed);
   const eyeGazeMode: 'screen' | 'window' = settings.eyeGazeMode === 'window' ? 'window' : 'screen';
   if (isDafeiyu && treatModeActive) {
     cleanupTreatModeDesktop(true);
@@ -2250,7 +2251,7 @@ function syncMenuUI(): void {
     active3d &&
     engine3d &&
     !engine3d.isContextLost() &&
-    prevCatId !== 'dafeiyu' &&
+    !isSpriteBreed(prevCatId) &&
     activeCat
   ) {
     engine3d.transitionToSkin(activeCat, prevCatSkin ?? undefined);
@@ -4357,7 +4358,7 @@ async function bootstrap(): Promise<void> {
       nameTagDebounceTimer = null;
       if (!nameTagInputEl) return;
       const curId = (settings.catBreed || 'black').trim();
-      if (curId === 'dafeiyu') return;
+      if (isSpriteBreed(curId)) return;
       const activeCat = catList.find((c) => c.id === curId) ?? catList[0];
       const curEntry = resolveCatNameTagEntry(
         curId,
@@ -4456,7 +4457,7 @@ async function bootstrap(): Promise<void> {
         nameTagInputEl.value = '';
       }
       const curId = (settings.catBreed || 'black').trim();
-      if (curId === 'dafeiyu') return;
+      if (isSpriteBreed(curId)) return;
       const activeCat = catList.find((c) => c.id === curId) ?? catList[0];
       const curEntry = resolveCatNameTagEntry(
         curId,
@@ -4542,7 +4543,7 @@ async function bootstrap(): Promise<void> {
     const tagMatAttr = target.dataset.tagmat;
     if (isNameTagMaterial(tagMatAttr)) {
       const curId = (settings.catBreed || 'black').trim();
-      if (curId !== 'dafeiyu') {
+      if (!isSpriteBreed(curId)) {
         const activeCat = catList.find((c) => c.id === curId) ?? catList[0];
         const curEntry = resolveCatNameTagEntry(
           curId,

@@ -2,6 +2,11 @@ import idleUrl from './assets/dafeiyu/notail_idle.webp';
 import blinkUrl from './assets/dafeiyu/notail_blink.webp';
 import shyUrl from './assets/dafeiyu/notail_shy.webp';
 import happyUrl from './assets/dafeiyu/notail_happy2.webp';
+import xyIdleUrl from './assets/xiaoxiyue/idle.webp';
+import xyHappyUrl from './assets/xiaoxiyue/happy.webp';
+import xnIdleUrl from './assets/xiaonuangyang/idle.webp';
+import xnSleepUrl from './assets/xiaonuangyang/sleep.webp';
+import xnWalkUrl from './assets/xiaonuangyang/walk.webp';
 
 export interface DaFeiYuLayout {
   logicalW: number;
@@ -122,6 +127,11 @@ export class DaFeiYuRenderer {
   private sprites: Record<'idle' | 'blink' | 'shy' | 'happy', HTMLImageElement> | null = null;
   private hairBangsCanvas: HTMLCanvasElement | null = null;
   private hairBangsAttempted = false;
+  private character = 'dafeiyu';
+  private simpleIdle: HTMLImageElement | null = null;
+  private simpleAlt: HTMLImageElement | null = null;
+  private simpleSleep: HTMLImageElement | null = null;
+  private privacyActive = false;
 
   private lastKeyAt = -10000;
   private lastKeyGazeAt = -10000;
@@ -190,6 +200,55 @@ export class DaFeiYuRenderer {
     // Sprites are lazy-loaded on first render so default cat skins never decode 4 PNGs into RAM.
   }
 
+  public setCharacter(id: string): void {
+    if (this.character === id) return;
+    if (id === 'dafeiyu' || this.character === 'dafeiyu') {
+      this.releaseSprites();
+    } else {
+      this.releaseSimpleSprites();
+    }
+    this.character = id;
+  }
+
+  public showKeyboard(): boolean {
+    return this.character !== 'xiaonuangyang';
+  }
+
+  public showCrown(): boolean {
+    return this.character === 'dafeiyu';
+  }
+
+  public hasFishing(): boolean {
+    return this.character === 'dafeiyu';
+  }
+
+  private ensureSimpleSprites(): void {
+    if (this.simpleIdle) return;
+    const mk = (src: string) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = src;
+      return img;
+    };
+    if (this.character === 'xiaoxiyue') {
+      this.simpleIdle = mk(xyIdleUrl);
+      this.simpleAlt = mk(xyHappyUrl);
+    } else if (this.character === 'xiaonuangyang') {
+      this.simpleIdle = mk(xnIdleUrl);
+      this.simpleAlt = mk(xnWalkUrl);
+      this.simpleSleep = mk(xnSleepUrl);
+    }
+  }
+
+  private releaseSimpleSprites(): void {
+    for (const img of [this.simpleIdle, this.simpleAlt, this.simpleSleep]) {
+      if (img) img.src = '';
+    }
+    this.simpleIdle = null;
+    this.simpleAlt = null;
+    this.simpleSleep = null;
+  }
+
   private ensureSprites(): Record<'idle' | 'blink' | 'shy' | 'happy', HTMLImageElement> {
     if (!this.sprites) {
       const mk = (src: string) => {
@@ -221,9 +280,12 @@ export class DaFeiYuRenderer {
       this.hairBangsCanvas = null;
     }
     this.hairBangsAttempted = false;
+    this.releaseSimpleSprites();
   }
 
   public onPrivacyModeChanged(active: boolean): void {
+    this.privacyActive = active;
+    if (this.character !== 'dafeiyu') return;
     if (active) {
       this.leftHand.heldVks.clear();
       this.rightHand.heldVks.clear();
@@ -233,6 +295,7 @@ export class DaFeiYuRenderer {
   }
 
   public onPrivacyTyping(): void {
+    if (this.character !== 'dafeiyu') return;
     this.bodyBob = Math.min(0.65, this.bodyBob + 0.42);
   }
 
@@ -245,6 +308,7 @@ export class DaFeiYuRenderer {
   }
 
   public getHandBusyState(now: number): { leftHeld: number; rightHeld: number; rightBusy: boolean } {
+    if (this.character !== 'dafeiyu') return { leftHeld: 0, rightHeld: 0, rightBusy: false };
     const leftHeld = this.leftHand.heldVks.size;
     const rightHeld = this.rightHand.heldVks.size;
     const rightBusy = rightHeld > 0 || now - this.rightHand.lastAt < 135;
@@ -252,6 +316,7 @@ export class DaFeiYuRenderer {
   }
 
   public triggerTailPreview(pt: { x: number; y: number }, layout: DaFeiYuLayout): void {
+    if (this.character !== 'dafeiyu') return;
     if (layout.privacyMode) return;
     const now = performance.now();
     this.lastKeyGazeAt = now;
@@ -278,6 +343,10 @@ export class DaFeiYuRenderer {
     repeat: boolean,
     useTail: boolean,
   ): void {
+    if (this.character !== 'dafeiyu') {
+      this.lastKeyAt = performance.now();
+      return;
+    }
     if (layout.privacyMode || repeat) return;
     const now = performance.now();
     this.lastKeyAt = now;
@@ -345,6 +414,7 @@ export class DaFeiYuRenderer {
   }
 
   public onKeyUp(vk: number): void {
+    if (this.character !== 'dafeiyu') return;
     const now = performance.now();
     this.leftHand.heldVks.delete(vk);
     this.rightHand.heldVks.delete(vk);
@@ -370,6 +440,11 @@ export class DaFeiYuRenderer {
   }
 
   public update(dt: number, now: number, layout: DaFeiYuLayout): void {
+    if (this.character !== 'dafeiyu') {
+      this.bodyBob *= Math.exp(-12 * dt);
+      this.ensureSimpleSprites();
+      return;
+    }
     this.bodyBob *= Math.exp(-12 * dt);
 
     const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
@@ -838,6 +913,52 @@ export class DaFeiYuRenderer {
     ctx.restore();
   }
 
+  private renderSimpleBody(
+    ctx: CanvasRenderingContext2D,
+    now: number,
+    layout: DaFeiYuLayout,
+    peekAmount: number,
+  ): void {
+    const g = this.computeGeom(now, layout);
+    this.ensureSimpleSprites();
+    const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
+    const isTyping = !layout.privacyMode && now - this.lastKeyAt < 550;
+    let img = this.simpleIdle;
+    if (this.character === 'xiaoxiyue' && isHappy && this.simpleAlt) {
+      img = this.simpleAlt;
+    } else if (this.character === 'xiaonuangyang' && isHappy && this.simpleAlt) {
+      img = this.simpleAlt;
+    }
+    if (!img || !img.complete || img.naturalWidth <= 0) return;
+
+    const centerX = layout.logicalW * 0.5;
+    const bob = Math.sin(now * 0.0032) * 1.6 + (isTyping ? Math.sin(now * 0.02) * 1.2 : 0);
+
+    ctx.save();
+    if (this.showKeyboard() && peekAmount < 0.05) {
+      ctx.beginPath();
+      ctx.rect(0, 0, layout.logicalW, layout.kbCenterY - layout.kbHeight * 0.36);
+      ctx.clip();
+    }
+    ctx.translate(centerX, g.pivotY + bob);
+    ctx.scale(1 + (isTyping ? 0.006 : 0), 1 - (isTyping ? 0.006 : 0));
+    ctx.drawImage(img, -g.drawW * 0.5, -g.drawH + g.pivotOff, g.drawW, g.drawH);
+
+    if (this.privacyActive) {
+      const eyeY = -g.drawH + g.pivotOff + g.drawH * 0.4;
+      ctx.fillStyle = 'rgba(18, 22, 34, 0.62)';
+      ctx.beginPath();
+      ctx.ellipse(0, eyeY, g.drawW * 0.3, g.drawH * 0.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+      ctx.font = `${Math.round(g.drawW * 0.07)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('• • •', 0, eyeY + 1);
+    }
+    ctx.restore();
+  }
+
   /** Layer 1 (drawn BEFORE keyboard & mouse): waist-anchored whale tail + BigFish sprite + Live2D eyes + soft blush. */
   public renderBody(
     ctx: CanvasRenderingContext2D,
@@ -845,6 +966,10 @@ export class DaFeiYuRenderer {
     layout: DaFeiYuLayout,
     peekAmount = 0,
   ): void {
+    if (this.character !== 'dafeiyu') {
+      this.renderSimpleBody(ctx, now, layout, peekAmount);
+      return;
+    }
     const g = this.computeGeom(now, layout);
     const isHappy = !layout.privacyMode && layout.petEnergy > 0.25;
     const isBlinking = now < this.blinkUntil;
@@ -947,6 +1072,7 @@ export class DaFeiYuRenderer {
     now: number,
     layout: DaFeiYuLayout,
   ): void {
+    if (this.character !== 'dafeiyu') return;
     const g = this.computeGeom(now, layout);
     const shL = g.spritePointToWorld(0.39, 0.653);
     const shR = g.spritePointToWorld(0.61, 0.653);
@@ -1365,6 +1491,7 @@ export class DaFeiYuRenderer {
     peekP: number,
     now: number,
   ): void {
+    if (this.character !== 'dafeiyu') return;
     const alpha = Math.max(0, Math.min(1, (peekP - 0.22) / 0.38));
     if (alpha <= 0.001) return;
 
@@ -1473,6 +1600,7 @@ export class DaFeiYuRenderer {
     now: number,
     layout: DaFeiYuLayout,
   ): { x: number; y: number; tilt: number } {
+    if (this.character !== 'dafeiyu') return { x: 0, y: -9999, tilt: 0 };
     const g = this.computeGeom(now, layout);
     const pt = g.spritePointToWorld(0.50, 0.165);
     return { x: pt.x, y: pt.y, tilt: this.bodyTilt };
@@ -1484,6 +1612,7 @@ export class DaFeiYuRenderer {
     now: number,
     pose: DaFeiYuFishingPose | null,
   ): void {
+    if (this.character !== 'dafeiyu') return;
     const safeDt = Math.max(0.001, Math.min(0.05, dt));
     if (now >= this.nextBlinkAt) {
       this.blinkUntil = now + 110 + Math.random() * 65;
@@ -1697,6 +1826,7 @@ export class DaFeiYuRenderer {
     py: number,
     squash = 0,
   ): void {
+    if (this.character !== 'dafeiyu') return;
     // Soft moonlit rim behind navy sleeve so her arms pop cleanly against her dark navy maid dress
     ctx.save();
     ctx.strokeStyle = 'rgba(186, 224, 255, 0.34)';

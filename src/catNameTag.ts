@@ -1,3 +1,5 @@
+import { isSpriteBreed } from './breeds';
+
 export type NameTagMaterial = 'silver' | 'gold' | 'rose' | 'cobalt' | 'obsidian' | 'cream' | 'crimson';
 export type NameTagStrap = 'red' | 'blue' | 'caramel' | 'pink' | 'green' | 'black' | 'steelchain' | 'chain';
 export type NameTagSize = 'compact' | 'standard' | 'large';
@@ -293,7 +295,7 @@ export function getDefaultCatTagName(
   locale?: string | null,
 ): string {
   const id = (catId || 'black').trim();
-  if (id === 'dafeiyu') return '';
+  if (isSpriteBreed(id)) return '';
   const table = isChineseTagLocale(locale) ? DEFAULT_CAT_TAG_NAMES : DEFAULT_CAT_TAG_NAMES_EN;
   if (Object.prototype.hasOwnProperty.call(table, id)) {
     return table[id];
@@ -312,7 +314,7 @@ export function resolveCatNameTagEntry(
   locale?: string | null,
 ): CatNameTagEntry {
   const id = (catId || 'black').trim();
-  if (id === 'dafeiyu') {
+  if (isSpriteBreed(id)) {
     return { name: '', material: 'silver' };
   }
   const saved =
@@ -343,7 +345,7 @@ export function buildNameTagConfigForCat(opts: {
   locale?: string | null;
 }): CatNameTagConfig {
   const id = (opts.catId || 'black').trim();
-  const isDafeiyu = id === 'dafeiyu';
+  const isDafeiyu = isSpriteBreed(id);
   const entry = resolveCatNameTagEntry(
     id,
     opts.catNameTags,

@@ -22,6 +22,7 @@ import { catAudio, sampleTailYowlMouth } from './audio';
 import { t } from './i18n';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
+import { isSpriteBreed } from './breeds';
 import { GAMEPAD_BTN, type GamepadInputState } from './gamepadTypes';
 import type { PetInteractionEvent, PetTapZone } from './petInteraction';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
@@ -321,6 +322,7 @@ export class KuroCatEngine {
   public privacyMode = false;
   public onAfterRender: (() => void) | null = null;
   public catBreed: CatBreed = 'black';
+  public spriteCharacter: string | null = null;
   public customSkin: ResolvedSkin | null = null;
   private crownVisible = false;
   private whiteKeyboard = false;
@@ -1330,6 +1332,18 @@ export class KuroCatEngine {
           return 'head';
         }
       }
+      if (this.spriteCharacter && this.spriteCharacter !== 'dafeiyu') {
+        const z = this.getCatHitZonesLogical();
+        const inEllipse = (c: { x: number; y: number; rx: number; ry: number }) => {
+          const dx = (lx - c.x) / c.rx;
+          const dy = (ly - c.y) / c.ry;
+          return dx * dx + dy * dy <= 1.0;
+        };
+        if (inEllipse(z.nose)) return 'nose';
+        if (inEllipse(z.chin)) return 'chin';
+        if (inEllipse(z.head)) return 'head';
+        if (inEllipse(z.body)) return 'body';
+      }
       return null;
     }
     const z = this.getCatHitZonesLogical();
@@ -1758,7 +1772,7 @@ export class KuroCatEngine {
     breedId: string,
     skin?: CatSkinConfig | null,
   ): { breed: CatBreed; customSkin: ResolvedSkin | null; species: 'cat' | 'other' } {
-    if (breedId === 'dafeiyu') {
+    if (isSpriteBreed(breedId)) {
       return { breed: 'dafeiyu', customSkin: null, species: 'other' };
     }
     if ((breedId === 'black' || breedId === 'ragdoll') && (!skin || skin.builtin)) {
@@ -1772,13 +1786,17 @@ export class KuroCatEngine {
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
-    if (breedId !== 'dafeiyu' && this.catBreed === 'dafeiyu') {
+    const wasSprite = isSpriteBreed(this.spriteCharacter) || this.catBreed === 'dafeiyu';
+    const nowSprite = isSpriteBreed(breedId);
+    if (!nowSprite && wasSprite) {
       this.dafeiyu.releaseSprites();
     }
+    this.spriteCharacter = nowSprite ? breedId : null;
     const resolved = this.resolveAppearance(breedId, skin);
     this.catBreed = resolved.breed;
     this.customSkin = resolved.customSkin;
     if (resolved.breed === 'dafeiyu') {
+      this.dafeiyu.setCharacter(this.spriteCharacter ?? 'dafeiyu');
       catAudio.setPurrIntensity(0);
       if (this.treatActive) {
         this.stopTreatMode();
@@ -5269,7 +5287,9 @@ export class KuroCatEngine {
       const now = performance.now();
       const layout = this.buildDaFeiYuLayout();
       const peekP = Math.max(0, Math.min(1, this.peekAmount));
-      const dafeiyuFishingScene = Boolean(this.fishing2dHook && !this.treatActive);
+      const dafeiyuFishingScene = Boolean(
+        this.fishing2dHook && !this.treatActive && this.dafeiyu.hasFishing(),
+      );
 
       if (dafeiyuFishingScene && this.fishing2dHook) {
         const pierFootY = this.catBaseY + (this.fishing2dHook.catOffsetY ?? -42);
@@ -5332,14 +5352,20 @@ export class KuroCatEngine {
         ctx.translate(-pivotX, -pivotY);
       }
       this.dafeiyu.renderBody(ctx, now, layout, peekP);
-      if (this.crownVisible && !this.privacyMode && !this.treatActive && peekP < 0.35) {
+      if (
+        this.crownVisible &&
+        this.dafeiyu.showCrown() &&
+        !this.privacyMode &&
+        !this.treatActive &&
+        peekP < 0.35
+      ) {
         const anchor = this.dafeiyu.getDesktopCrownAnchor(now, layout);
         drawGoldenCrown2D(ctx, anchor.x, anchor.y - 8, anchor.tilt, this.elapsed * 2.2, 0.92);
       }
       ctx.restore();
 
       // Layer 2: Mini mouse & mechanical keyboard (slide & fade cleanly away in Edge Peek Mode)
-      if (peekP < 0.78) {
+      if (peekP < 0.78 && this.dafeiyu.showKeyboard()) {
         ctx.save();
         if (peekP > 0.01) {
           ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);
@@ -5368,7 +5394,7 @@ export class KuroCatEngine {
           ctx.globalAlpha = Math.max(0, 1 - peekP * 3.0);
         }
         this.dafeiyu.renderForeground(ctx, this.lastDt, now, layout);
-        if (this.treatPopScale > 0.01) {
+        if (this.dafeiyu.hasFishing() && this.treatPopScale > 0.01) {
           this.drawTreatStick2D(ctx);
         }
         ctx.restore();

@@ -241,6 +241,10 @@ pub fn sanitize_cat_id(raw: &str) -> String {
     }
 }
 
+pub fn is_sprite_breed(id: &str) -> bool {
+    matches!(id, "dafeiyu" | "xiaoxiyue" | "xiaonuangyang")
+}
+
 pub fn builtin_cats() -> Vec<CatSkinConfig> {
     vec![
         CatSkinConfig {
@@ -542,6 +546,38 @@ pub fn builtin_cats() -> Vec<CatSkinConfig> {
             arm_crease_color: None,
             accent_color: Some("#5cc8ff".to_string()),
             accent_side_color: Some("#2563eb".to_string()),
+            ..Default::default()
+        },
+        CatSkinConfig {
+            id: "xiaoxiyue".to_string(),
+            name: "小喜悦".to_string(),
+            emoji: Some("🌸".to_string()),
+            builtin: true,
+            fur_color: "#f7a8c4".to_string(),
+            fur_secondary_color: Some("#ffe3ef".to_string()),
+            outline_color: Some("#8a4b63".to_string()),
+            pattern: Some("solid".to_string()),
+            eye_color_top: "#5b3a4a".to_string(),
+            eye_color_bottom: Some("#c97a9b".to_string()),
+            blush_color: Some("#ff8fb1".to_string()),
+            accent_color: Some("#ff9fc4".to_string()),
+            accent_side_color: Some("#e46b9a".to_string()),
+            ..Default::default()
+        },
+        CatSkinConfig {
+            id: "xiaonuangyang".to_string(),
+            name: "小暖阳".to_string(),
+            emoji: Some("☀️".to_string()),
+            builtin: true,
+            fur_color: "#f2c98a".to_string(),
+            fur_secondary_color: Some("#ffe7bf".to_string()),
+            outline_color: Some("#8a6a3f".to_string()),
+            pattern: Some("solid".to_string()),
+            eye_color_top: "#6b4a2f".to_string(),
+            eye_color_bottom: Some("#d9a45b".to_string()),
+            blush_color: Some("#ffb38a".to_string()),
+            accent_color: Some("#ffd166".to_string()),
+            accent_side_color: Some("#e0a93b".to_string()),
             ..Default::default()
         },
     ]

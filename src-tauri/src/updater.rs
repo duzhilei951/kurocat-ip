@@ -17,6 +17,9 @@ const BG_UPDATE_SLEEP_STEP_SECS: u64 = 60;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// 自定义 IP 构建：禁用上游自动更新，避免官方新版覆盖本构建。
+const CUSTOM_IP_BUILD: bool = true;
+
 static LATEST_UPDATE_CACHE: OnceLock<Mutex<Option<UpdateInfo>>> = OnceLock::new();
 static PENDING_FIRST_RUN: AtomicBool = AtomicBool::new(false);
 
@@ -809,6 +812,20 @@ fn fetch_latest_release_json() -> Result<String, String> {
 }
 
 pub fn check_latest_update() -> Result<UpdateInfo, String> {
+    if CUSTOM_IP_BUILD {
+        return Ok(UpdateInfo {
+            current_version: CURRENT_VERSION.to_string(),
+            latest_version: CURRENT_VERSION.to_string(),
+            has_update: false,
+            release_url: REPO_RELEASES_PAGE.to_string(),
+            asset_name: None,
+            download_url: None,
+            asset_sha256: None,
+            asset_size: None,
+            install_kind: detect_install_kind().to_string(),
+            notes_summary: String::new(),
+        });
+    }
     let raw_json = fetch_latest_release_json()?;
     let rel: GhRelease = serde_json::from_str(&raw_json)
         .map_err(|e| format!("解析最新版本信息失败: {}", e))?;
@@ -1236,6 +1253,9 @@ fn install_macos_update(app: &AppHandle, info: &UpdateInfo) -> Result<(), String
 }
 
 pub fn perform_update_install(app: &AppHandle, info: UpdateInfo) -> Result<(), String> {
+    if CUSTOM_IP_BUILD {
+        return Err("当前为自定义形象构建，已禁用自动更新。".to_string());
+    }
     if !info.has_update {
         emit_progress(
             app,

@@ -1,5 +1,6 @@
 import './style.css';
 import { syncDeskOptions } from './deskOptions';
+import { isSpriteBreed } from './breeds';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { DEFAULT_TAIL_KEY_IDS, type KeyboardOrientation, type TailKeyMode } from './tailKeyTypes';
@@ -831,7 +832,7 @@ function syncCustomBilingualLabels(): void {
 }
 
 function syncFishingUI(): void {
-  const isDafeiyu = settings.catBreed === 'dafeiyu';
+  const isDafeiyu = isSpriteBreed(settings.catBreed);
   const activeFlavor: FishingTreatFlavor = normalizeTreatFlavor(settings.treatFlavor);
 
   if (tabFishingLiveDotEl) {
@@ -987,11 +988,11 @@ function syncInteractCollapseUI(): void {
           : 'menu.kb_65_short';
   if (styleSummaryPillEl) {
     const modeLabel =
-      settings.catBreed === 'dafeiyu' || settings.renderMode === '2d'
+      isSpriteBreed(settings.catBreed) || settings.renderMode === '2d'
         ? t('menu.render_2d_short')
         : t('menu.render_3d_short');
     const extras: string[] = [];
-    if (settings.catBreed !== 'dafeiyu') {
+    if (!isSpriteBreed(settings.catBreed)) {
       if (settings.headphoneMode === 'on') extras.push('🎧');
       if (fishingState.crownUnlocked && fishingState.wearCrown) extras.push('👑');
     }
@@ -1367,7 +1368,7 @@ function syncUI(): void {
     btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
   });
 
-  const isDafeiyu = settings.catBreed === 'dafeiyu';
+  const isDafeiyu = isSpriteBreed(settings.catBreed);
   const curBreedId = (settings.catBreed || 'black').trim();
   const activeTagEntry: CatNameTagEntry = resolveCatNameTagEntry(
     curBreedId,
@@ -1794,7 +1795,7 @@ async function bootstrap(): Promise<void> {
       const tagMatAttr = target.dataset.tagmat;
       if (isNameTagMaterial(tagMatAttr)) {
         const curId = (settings.catBreed || 'black').trim();
-        if (curId !== 'dafeiyu') {
+        if (!isSpriteBreed(curId)) {
           const activeCat = catList.find((c) => c.id === curId) ?? catList[0];
           const curEntry = resolveCatNameTagEntry(
             curId,
@@ -2119,7 +2120,7 @@ async function bootstrap(): Promise<void> {
     const flush = () => {
       nameTagDebounceTimer = null;
       const curId = (settings.catBreed || 'black').trim();
-      if (curId === 'dafeiyu') return;
+      if (isSpriteBreed(curId)) return;
       const activeCat = catList.find((c) => c.id === curId) ?? catList[0];
       const curEntry = resolveCatNameTagEntry(
         curId,
@@ -2218,7 +2219,7 @@ async function bootstrap(): Promise<void> {
         nameTagInputEl.value = '';
       }
       const curId = (settings.catBreed || 'black').trim();
-      if (curId === 'dafeiyu') return;
+      if (isSpriteBreed(curId)) return;
       const activeCat = catList.find((c) => c.id === curId) ?? catList[0];
       const curEntry = resolveCatNameTagEntry(
         curId,

@@ -238,7 +238,7 @@ pub fn sync_checkmarks(s: &AppSettings) {
         .ok()
         .and_then(|guard| guard.clone());
     if let Some(h) = handles {
-        let _ = h.feed_treat.set_enabled(s.cat_breed != "dafeiyu");
+        let _ = h.feed_treat.set_enabled(!crate::cats::is_sprite_breed(&s.cat_breed));
         let _ = h.click_through.set_checked(s.click_through_locked);
         let _ = h.hover_fade_off.set_checked(s.hover_fade_mode == "off");
         let _ = h.hover_fade_ctrl.set_checked(s.hover_fade_mode == "ctrl");
@@ -340,7 +340,7 @@ fn build_tray_menu(
         app,
         "feed_treat",
         t(lang, "tray.feed_treat"),
-        initial.cat_breed != "dafeiyu",
+        !crate::cats::is_sprite_breed(&initial.cat_breed),
         None::<&str>,
     )?;
     let toggle_show = MenuItem::with_id(app, "toggle_show", t(lang, "tray.toggle_show"), true, None::<&str>)?;

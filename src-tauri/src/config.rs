@@ -397,7 +397,7 @@ pub fn normalize_cat_name_tags(
             break;
         }
         let id = k.trim().to_string();
-        if id.is_empty() || id == "dafeiyu" {
+        if id.is_empty() || crate::cats::is_sprite_breed(&id) {
             continue;
         }
         out.insert(

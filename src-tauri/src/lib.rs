@@ -1817,8 +1817,8 @@ fn should_cancel_handover_stage_on_settings_change(
     if *prev == next_ignoring_breed
         && next.lao_wu_handover
         && next.render_mode != "2d"
-        && next.cat_breed != "dafeiyu"
-        && prev.cat_breed != "dafeiyu"
+        && !crate::cats::is_sprite_breed(&next.cat_breed)
+        && !crate::cats::is_sprite_breed(&prev.cat_breed)
     {
         return false;
     }
@@ -2843,7 +2843,7 @@ pub(crate) fn trigger_treat_feed_internal(app: &AppHandle, flavor: Option<String
     let state = app.state::<AppState>();
     let resolved_flavor = {
         let mut s = state.settings.lock().unwrap();
-        if s.cat_breed == "dafeiyu" {
+        if crate::cats::is_sprite_breed(&s.cat_breed) {
             state.treat_active.store(false, Ordering::Relaxed);
             return;
         }
@@ -7663,7 +7663,7 @@ fn start_hit_test_loop(
                             "locked" => "locked",
                             _ => "off",
                         };
-                        let use_2d = s.render_mode == "2d" || s.cat_breed == "dafeiyu";
+                        let use_2d = s.render_mode == "2d" || crate::cats::is_sprite_breed(&s.cat_breed);
                         (
                             s.click_through_locked,
                             hf_mode,
@@ -7879,7 +7879,7 @@ fn start_hit_test_loop(
                     "locked" => "locked",
                     _ => "off",
                 };
-                let use_2d = is_win7_ulw || s.render_mode == "2d" || s.cat_breed == "dafeiyu";
+                let use_2d = is_win7_ulw || s.render_mode == "2d" || crate::cats::is_sprite_breed(&s.cat_breed);
                 (
                     s.click_through_locked,
                     hf_mode,
