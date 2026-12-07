@@ -16,7 +16,7 @@
 | `id` | string | 唯一英文/短横线 ID（不可与 `black`/`ragdoll`/`dafeiyu`/`xiaoxiyue`/`xiaonuangyang` 重名） | 文件夹名 |
 | `name` | string | 右键菜单与托盘显示名称（最长 48 字符） | 文件夹名 |
 | `emoji` | string | 菜单徽标 Emoji | `"✨"` |
-| `armStyle` | string | 手臂袖口渲染风格：`short_sleeve` / `paw_only`（纯趴桌小手，大头Q版推荐）/ `striped_overall` / `solid_sleeve` / `sailor` / `paw` | `"short_sleeve"` |
+| `armStyle` | string | 手臂袖口渲染风格：`short_sleeve` / `striped_overall` / `solid_sleeve` / `sailor` / `paw` / `paw_only`（纯手掌无上臂，仅在明确不需要手臂时选用） | `"short_sleeve"` |
 | `armWidthScale` | number | 可选，手臂/手掌宽度缩放系数（`0.65~1.45`） | `1.0` |
 | `outlineWidth` | number | 可选，程序手臂/手掌描边粗细（`1.0~3.5`） | `1.9` |
 | `sleeveColor` | CSS 颜色 | 袖口或长袖底色（如 `#688fba`） | 自动采样/默认 |
