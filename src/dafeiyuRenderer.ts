@@ -18,6 +18,7 @@ import {
   getExternalSpritePacksVersion,
   isBuiltinSpriteBreed,
 } from './breeds';
+import { computeExternalSpriteBaseCharY } from './cat2dMath';
 
 export type SpriteCharacterId = string;
 type ArmStyle = 'sailor' | 'striped_overall' | 'toddler_short' | 'solid_sleeve' | 'paw';
@@ -586,11 +587,18 @@ function buildExternalProfile(id: string): CharacterProfile {
     },
     eyes,
     metrics: (layoutId) => {
+      const avgShNormY = (shL[1] + shR[1]) * 0.5;
       if (layoutId === '108') {
+        const drawW = drawWBase + 4;
         return {
           charX: 274,
-          baseCharY: baseCharYBase,
-          drawW: drawWBase + 4,
+          baseCharY: computeExternalSpriteBaseCharY({
+            baseCharY: baseCharYBase,
+            drawW,
+            shoulderNormY: avgShNormY,
+            keyboardLayout: '108',
+          }),
+          drawW,
           mouseShiftTyping: -82,
           mouseShiftIdle: -116,
           typingShiftAmp: 20,
@@ -599,10 +607,16 @@ function buildExternalProfile(id: string): CharacterProfile {
         };
       }
       if (layoutId === '98') {
+        const drawW = drawWBase + 2;
         return {
           charX: 240,
-          baseCharY: baseCharYBase,
-          drawW: drawWBase + 2,
+          baseCharY: computeExternalSpriteBaseCharY({
+            baseCharY: baseCharYBase,
+            drawW,
+            shoulderNormY: avgShNormY,
+            keyboardLayout: '98',
+          }),
+          drawW,
           mouseShiftTyping: -60,
           mouseShiftIdle: -80,
           typingShiftAmp: 17,
@@ -612,7 +626,12 @@ function buildExternalProfile(id: string): CharacterProfile {
       }
       return {
         charX: 200,
-        baseCharY: baseCharYBase,
+        baseCharY: computeExternalSpriteBaseCharY({
+          baseCharY: baseCharYBase,
+          drawW: drawWBase,
+          shoulderNormY: avgShNormY,
+          keyboardLayout: layoutId,
+        }),
         drawW: drawWBase,
         mouseShiftTyping: -36,
         mouseShiftIdle: -42,

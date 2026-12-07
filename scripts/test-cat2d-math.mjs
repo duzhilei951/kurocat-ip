@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   computeBodySpotTransform,
   computeDesktop2DViewportTransform,
+  computeExternalSpriteBaseCharY,
 } from '../src/cat2dMath.ts';
 
 test('#177: horizontal/vertical AI bubble expansion never shrinks 2D pet or keyboard', () => {
@@ -204,4 +205,37 @@ test('#144: upper-chest, off-center, and lower-hip spots track spinePoint withou
   });
   assert.ok(Number.isFinite(extremeSpot.cx) && Number.isFinite(extremeSpot.cy));
   assert.ok(extremeSpot.cy < sampleSpine(0.38).y);
+});
+
+test('external sprite placement lifts low-shoulder chibi packs clear of keyboard top', () => {
+  // Normal tall sprite (shoulder at 0.562) keeps original baseCharY untouched
+  assert.equal(
+    computeExternalSpriteBaseCharY({
+      baseCharY: 390,
+      drawW: 250,
+      shoulderNormY: 0.562,
+      keyboardLayout: 'macbook',
+    }),
+    390,
+  );
+
+  // Low-shoulder big-head sprite (shoulder at 0.74, baseCharY=390 -> shWorldY=309.3) is lifted above kbTop-32
+  const liftedMac = computeExternalSpriteBaseCharY({
+    baseCharY: 390,
+    drawW: 250,
+    shoulderNormY: 0.74,
+    keyboardLayout: 'macbook',
+  });
+  const drawH = 250 * (278 / 224);
+  const shWorldYMac = liftedMac - (1 - 0.74) * drawH;
+  assert.ok(liftedMac < 365, `expected baseCharY lift on macbook, got ${liftedMac}`);
+  assert.ok(shWorldYMac <= 309 - 31.9, `expected >=32px above macbook top 309, got ${shWorldYMac}`);
+
+  const lifted65 = computeExternalSpriteBaseCharY({
+    baseCharY: 390,
+    drawW: 250,
+    shoulderNormY: 0.74,
+    keyboardLayout: '65',
+  });
+  assert.ok(lifted65 > liftedMac && lifted65 < 390);
 });

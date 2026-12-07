@@ -95,3 +95,38 @@ export function computeBodySpotTransform(params: BodySpotTransformParams): BodyS
     scaleY,
   };
 }
+
+export interface ExternalSpritePlacementParams {
+  baseCharY: number;
+  drawW: number;
+  shoulderNormY: number;
+  keyboardLayout: '65' | '98' | '108' | 'macbook';
+}
+
+/**
+ * Ensures imported 2D external sprite packs never sink their chin/shoulders into the keyboard deck.
+ *
+ * Big-headed chibi packs with low `shL`/`shR` or taller keyboards (`macbook` top at y=309 vs `65`
+ * top at y=316) would otherwise spawn arms out of the face or inside the keybed. Lifts `baseCharY`
+ * upward only when the resolved shoulder world Y encroaches within 32px of the keyboard top edge.
+ */
+export function computeExternalSpriteBaseCharY(params: ExternalSpritePlacementParams): number {
+  const { baseCharY, drawW, shoulderNormY, keyboardLayout } = params;
+  const drawH = drawW * (278 / 224);
+  const shNorm = Math.max(0.35, Math.min(0.85, shoulderNormY));
+  const kbTop =
+    keyboardLayout === '98'
+      ? 307
+      : keyboardLayout === '108'
+        ? 308
+        : keyboardLayout === 'macbook'
+          ? 309
+          : 316;
+  const maxSafeShWorldY = kbTop - 32;
+  const shWorldY = baseCharY - (1 - shNorm) * drawH;
+  if (shWorldY <= maxSafeShWorldY) {
+    return baseCharY;
+  }
+  const lifted = baseCharY - (shWorldY - maxSafeShWorldY);
+  return Math.max(336, Math.min(430, Math.round(lifted * 10) / 10));
+}
