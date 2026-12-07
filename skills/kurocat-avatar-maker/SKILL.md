@@ -81,7 +81,7 @@ python "<skill_dir>/scripts/pack_sprites.py" --check-env
 拿到纯白底无手臂角色图（单张 / 多张 / 宫格）后，AI 自动完成全部技术处理：
 
 ### 1. 自动推断配置（无需让用户手写 JSON）
-- `armStyle`：观察角色穿着与头身比自动匹配——**大头 Q 版 / 长发披肩 / 侧颜或高耳萌宠优先选 `paw_only`（纯趴桌小手，零肩根穿帮）**；T 恤/夏装选 `short_sleeve`、条纹衫/背带裤选 `striped_overall`、纯色卫衣/外套/毛衣选 `solid_sleeve`、水手服选 `sailor`、毛绒宠物选 `paw`。
+- `armStyle`：观察角色穿着自动匹配完整手臂（渲染器已内置肩根羽化防穿帮）——T 恤/夏装选 `short_sleeve`、条纹衫/背带裤选 `striped_overall`、纯色卫衣/外套/长袖古风/礼服选 `solid_sleeve`、水手服选 `sailor`、毛绒宠物选 `paw`；仅当用户明确要求“只露趴桌小手/无胳膊”或极特殊大侧身完全露不出肩膀时，才使用 `paw_only`。
 - `liveEyesEnabled`：默认保持 `false`（100% 保留原图灵动大眼 + 多表情切换，绝不出现错位漂浮眼珠）。
 
 ### 2. 一键打包与锚点可视化预览
