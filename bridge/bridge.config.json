@@ -4,10 +4,11 @@
   "snapshotMs": 2000,
   "maxAgeMs": 60000,
   "maxBubbles": 4,
-  "doneDisplayMs": 12000,
+  "doneDisplayMs": 5000,
   "showDone": true,
   "lockPort": 27429,
   "cherryStudio": true,
+  "cherryIgnoreExternalGateway": true,
   "autoType": false,
   "sound": false
 }

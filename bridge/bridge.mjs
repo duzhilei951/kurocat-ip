@@ -28,10 +28,11 @@ const config = {
   snapshotMs: 2000,
   maxAgeMs: 60000,
   maxBubbles: 4,
-  doneDisplayMs: 12000,
+  doneDisplayMs: 5000,
   showDone: true,
   lockPort: 27429,
   cherryStudio: true,
+  cherryIgnoreExternalGateway: true,
   autoType: false,
   sound: false,
   ...readJson(path.join(HERE, 'bridge.config.json'), {}),
@@ -597,8 +598,14 @@ function applyCherryLogLine(rawLine, now = Date.now(), stateMap = states, ctx = 
   const level = String(obj.level || '').toLowerCase();
   const key = 'cherry:studio';
   const showDone = shouldShowDone(options);
+  const ignoreExternalGateway = Boolean(options?.cherryIgnoreExternalGateway);
+  const hasAgentSession =
+    Boolean(obj.agentSessionId)
+    || String(obj.chatId || '').startsWith('agent-session:')
+    || String(obj.topicId || '').startsWith('agent-session:');
 
   if (msg === 'Starting streaming message') {
+    if (ignoreExternalGateway && !hasAgentSession) return false;
     const model = String(obj.modelId || ctx.lastModel || '').trim();
     if (model) ctx.lastModel = model;
     ctx.active = true;
@@ -620,6 +627,7 @@ function applyCherryLogLine(rawLine, now = Date.now(), stateMap = states, ctx = 
   }
 
   if (msg === 'streamText started') {
+    if (ignoreExternalGateway && !hasAgentSession) return false;
     const model = String(obj.modelId || ctx.lastModel || '').trim();
     if (model) ctx.lastModel = model;
     ctx.active = true;
@@ -641,6 +649,7 @@ function applyCherryLogLine(rawLine, now = Date.now(), stateMap = states, ctx = 
   }
 
   if (msg === 'Message completed') {
+    if (ignoreExternalGateway && !hasAgentSession) return false;
     const model = String(obj.modelId || ctx.lastModel || '').trim();
     if (model) ctx.lastModel = model;
     ctx.active = false;
@@ -659,7 +668,31 @@ function applyCherryLogLine(rawLine, now = Date.now(), stateMap = states, ctx = 
     return true;
   }
 
-  const isHttpError = msg === 'API request completed' && Number(obj.statusCode) >= 400;
+  if (msg === 'Aborting stream') {
+    if (ignoreExternalGateway && !hasAgentSession && !ctx.active) return false;
+    ctx.active = false;
+    ctx.lastActivityAt = now;
+    upsertState(key, {
+      sourceKind: 'cherry',
+      session: key,
+      provider: 'Cherry Studio',
+      title: 'Cherry Studio 已停止',
+      status: 'idle',
+      doneAt: 0,
+      suppressDone: true,
+      eventAt: now,
+      lastSeenAt: now,
+    }, stateMap);
+    return true;
+  }
+
+  const logPath = String(obj.path || '');
+  const isAuxiliaryEndpoint = /\/count_tokens\b/i.test(logPath);
+  const isHttpError =
+    msg === 'API request completed'
+    && Number(obj.statusCode) >= 400
+    && !isAuxiliaryEndpoint
+    && ctx.active;
   const isStreamError = level === 'error' && /^(AiService|ProxyStreamService|GatewayRequest|ApiGateway)$/i.test(mod) && ctx.active;
   if (isHttpError || isStreamError) {
     ctx.active = false;

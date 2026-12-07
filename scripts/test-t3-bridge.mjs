@@ -354,6 +354,94 @@ test('cherry studio log adapter: parses streaming lifecycle, errors, and stale w
   );
   retireStaleCherry(t + 10_000 + CHERRY_STALE_MS + 1, states, ctx);
   assert.equal(states.get('cherry:studio')?.status, 'idle');
+
+  // Auxiliary /count_tokens 403 (mid-stream or post-completion) must not flip state to error.
+  applyCherryLogLine(
+    JSON.stringify({ chatId: 'agent-session:abc', message: 'streamText started', module: 'AiService' }),
+    t + 80_000,
+    states,
+    ctx,
+    opts,
+  );
+  applyCherryLogLine(
+    JSON.stringify({ message: 'API request completed', module: 'ApiGateway', path: '/v1/messages/count_tokens', statusCode: 403 }),
+    t + 80_200,
+    states,
+    ctx,
+    opts,
+  );
+  assert.equal(states.get('cherry:studio')?.status, 'working');
+  applyCherryLogLine(
+    JSON.stringify({ agentSessionId: 'abc', message: 'Message completed', modelId: 'deepseek-v4.1-flash(free)', module: 'ProxyStreamService' }),
+    t + 81_000,
+    states,
+    ctx,
+    opts,
+  );
+  assert.equal(states.get('cherry:studio')?.status, 'done');
+  applyCherryLogLine(
+    JSON.stringify({ message: 'API request completed', module: 'ApiGateway', path: '/v1/messages/count_tokens', statusCode: 403 }),
+    t + 81_100,
+    states,
+    ctx,
+    opts,
+  );
+  assert.equal(states.get('cherry:studio')?.status, 'done');
+
+  // Aborting stream clears working state immediately instead of waiting CHERRY_STALE_MS.
+  applyCherryLogLine(
+    JSON.stringify({ chatId: 'agent-session:abc', message: 'streamText started', module: 'AiService' }),
+    t + 90_000,
+    states,
+    ctx,
+    opts,
+  );
+  assert.equal(states.get('cherry:studio')?.status, 'working');
+  applyCherryLogLine(
+    JSON.stringify({ topicId: 'agent-session:abc', message: 'Aborting stream', module: 'AiStreamManager', reason: 'user-requested' }),
+    t + 90_500,
+    states,
+    ctx,
+    opts,
+  );
+  assert.equal(states.get('cherry:studio')?.status, 'idle');
+
+  // External :23333 gateway passthrough calls without agentSessionId are ignored when cherryIgnoreExternalGateway=true.
+  const gwStates = new Map();
+  const gwCtx = { active: false, lastModel: '', lastActivityAt: 0 };
+  const gwOpts = { ...opts, cherryIgnoreExternalGateway: true };
+  assert.equal(
+    applyCherryLogLine(
+      JSON.stringify({ message: 'Starting streaming message', modelId: 'deepseek-v4.1-flash(free)', module: 'GatewayRequest' }),
+      t + 95_000,
+      gwStates,
+      gwCtx,
+      gwOpts,
+    ),
+    false,
+  );
+  assert.equal(
+    applyCherryLogLine(
+      JSON.stringify({ chatId: 'gateway-111', message: 'streamText started', module: 'AiService' }),
+      t + 95_100,
+      gwStates,
+      gwCtx,
+      gwOpts,
+    ),
+    false,
+  );
+  assert.equal(gwStates.size, 0);
+  assert.equal(
+    applyCherryLogLine(
+      JSON.stringify({ agentSessionId: 'xyz', message: 'Starting streaming message', modelId: 'deepseek-v4.1-flash(free)', module: 'GatewayRequest' }),
+      t + 96_000,
+      gwStates,
+      gwCtx,
+      gwOpts,
+    ),
+    true,
+  );
+  assert.equal(gwStates.get('cherry:studio')?.status, 'working');
 });
 
 test('bridge instance lock prevents duplicate listener on same port', async () => {

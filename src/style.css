@@ -12,6 +12,9 @@ html.win7-ulw-mode .context-menu {
 [data-pad-error].hidden,
 [data-mac-finish].hidden,
 [data-pad-options].hidden,
+#kcat-file-input.hidden,
+.kcat-status-hint.hidden,
+.kcat-action-btn.hidden,
 .menu-scale-row.hidden {
   display: none !important;
 }
@@ -1263,6 +1266,7 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
 
 #breed-card.is-collapsed .breed-chips,
 #breed-card.is-collapsed .breed-kcat-bar,
+#breed-card.is-collapsed .kcat-delete-btn,
 #breed-card.is-collapsed .kcat-status-hint,
 .collapsible-section.is-collapsed .section-collapse-body {
   display: none;
@@ -1300,6 +1304,27 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
 .kcat-action-btn:disabled {
   opacity: 0.48;
   cursor: not-allowed;
+}
+
+.kcat-delete-btn {
+  width: 100%;
+  margin-top: 4px;
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.28);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.kcat-delete-btn:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.2);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fee2e2;
+}
+
+.kcat-delete-btn.is-confirming {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .kcat-status-hint {

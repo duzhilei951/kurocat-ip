@@ -1860,6 +1860,30 @@ fn import_sprite_pack(
 }
 
 #[tauri::command]
+fn delete_sprite_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, String> {
+    let clean_id = cats::sanitize_cat_id(&id);
+    let mut removed = cats::delete_sprite_pack(&clean_id)?;
+    if !removed {
+        removed = cats::delete_custom_cat(&clean_id)?;
+    }
+    if removed {
+        let was_active = {
+            let s = state.settings.lock().unwrap();
+            s.cat_breed == clean_id
+        };
+        if was_active {
+            apply_breed_and_save(&app, "black");
+        }
+        reload_and_emit_all(&app);
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
 fn save_kcat_file(file_name: String, base64_data: String) -> Result<String, String> {
     cats::save_export_file_to_downloads(&file_name, &base64_data)
 }
@@ -10133,6 +10157,7 @@ pub fn run() {
             uninstall_agent_integration,
             export_sprite_pack,
             import_sprite_pack,
+            delete_sprite_pack,
             save_kcat_file,
             reveal_path,
             get_obs_url,

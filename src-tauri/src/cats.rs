@@ -869,6 +869,30 @@ pub fn install_sprite_pack_files(files: Vec<SpritePackBundleFile>) -> Result<Str
     install_sprite_pack_files_in(&sprites_dir(), files)
 }
 
+pub fn delete_sprite_pack_in(root: &std::path::Path, id_raw: &str) -> Result<bool, String> {
+    let clean_id = sanitize_cat_id(id_raw);
+    if is_reserved_builtin_cat_id(&clean_id) || is_builtin_sprite_breed(&clean_id) {
+        return Err(format!("内置角色 '{clean_id}' 不允许删除"));
+    }
+    if let Some(entry) = scan_external_sprite_dirs_in(root)
+        .into_iter()
+        .find(|e| e.id == clean_id)
+    {
+        fs::remove_dir_all(&entry.dir).map_err(|e| format!("删除形象目录失败: {e}"))?;
+        return Ok(true);
+    }
+    let fallback_dir = root.join(&clean_id);
+    if fallback_dir.is_dir() {
+        fs::remove_dir_all(&fallback_dir).map_err(|e| format!("删除形象目录失败: {e}"))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn delete_sprite_pack(id_raw: &str) -> Result<bool, String> {
+    delete_sprite_pack_in(&sprites_dir(), id_raw)
+}
+
 pub fn save_export_file_to_downloads(file_name: &str, base64_data: &str) -> Result<String, String> {
     let raw_name = file_name.trim().replace(['\\', '/'], "");
     let base_stem: String = raw_name
@@ -1644,11 +1668,14 @@ pub fn delete_custom_cat(id: &str) -> Result<bool, String> {
     let mut custom = load_custom_cats();
     let before = custom.len();
     custom.retain(|c| c.id != clean_id);
-    if custom.len() == before {
-        return Ok(false);
+    if custom.len() < before {
+        save_custom_cats(&custom)?;
+        return Ok(true);
     }
-    save_custom_cats(&custom)?;
-    Ok(true)
+    if !is_reserved_builtin_cat_id(&clean_id) && !is_builtin_sprite_breed(&clean_id) {
+        return delete_sprite_pack(&clean_id);
+    }
+    Ok(false)
 }
 
 pub fn cat_exists(id: &str) -> bool {
@@ -1992,6 +2019,13 @@ mod tests {
             },
         ];
         assert!(install_sprite_pack_files_in(&base, reserved).is_err());
+
+        // Delete existing external sprite pack, return false when absent, and reject built-in IDs.
+        assert_eq!(delete_sprite_pack_in(&base, "mochi-cat").unwrap(), true);
+        assert!(!base.join("mochi-cat").exists());
+        assert_eq!(delete_sprite_pack_in(&base, "mochi-cat").unwrap(), false);
+        assert!(delete_sprite_pack_in(&base, "dafeiyu").is_err());
+        assert!(delete_sprite_pack_in(&base, "black").is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

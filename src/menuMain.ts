@@ -309,6 +309,8 @@ let agentScanBusy = false;
 let agentBusyClientId: string | null = null;
 let kcatBusy = false;
 let lastExportedKcatPath = '';
+let kcatDeleteConfirmId: string | null = null;
+let kcatDeleteConfirmTimer: number | null = null;
 
 const menuEl = document.getElementById('context-menu') as HTMLDivElement;
 const tabBodyEl = document.getElementById('menu-tab-body') as HTMLDivElement | null;
@@ -711,9 +713,18 @@ function showKcatHint(msg: string, tone: 'ok' | 'error' | 'info' = 'info', revea
   }
 }
 
+function clearKcatDeleteConfirm(): void {
+  kcatDeleteConfirmId = null;
+  if (kcatDeleteConfirmTimer !== null) {
+    window.clearTimeout(kcatDeleteConfirmTimer);
+    kcatDeleteConfirmTimer = null;
+  }
+}
+
 function syncKcatActionButtons(activeCat: CatSkinConfig | undefined): void {
   const importBtn = document.getElementById('btn-import-kcat') as HTMLButtonElement | null;
   const exportBtn = document.getElementById('btn-export-kcat') as HTMLButtonElement | null;
+  const deleteBtn = document.getElementById('btn-delete-kcat') as HTMLButtonElement | null;
   const zh = isZhUi();
   if (importBtn) {
     const labelEl = importBtn.querySelector('span');
@@ -728,6 +739,26 @@ function syncKcatActionButtons(activeCat: CatSkinConfig | undefined): void {
     exportBtn.title = canExport
       ? (zh ? '导出当前外置形象为 .kcat 文件分享给他人' : 'Export current custom character as .kcat package')
       : (zh ? '内置角色不可导出，请先切换至外置/导入的形象包' : 'Only custom/imported sprite packs can be exported');
+  }
+  const canDelete = Boolean(activeCat && activeCat.builtin === false);
+  if (!canDelete || (kcatDeleteConfirmId && activeCat && kcatDeleteConfirmId !== activeCat.id)) {
+    clearKcatDeleteConfirm();
+  }
+  if (deleteBtn) {
+    deleteBtn.classList.toggle('hidden', !canDelete);
+    deleteBtn.disabled = kcatBusy || !canDelete;
+    const isConfirming = Boolean(canDelete && activeCat && kcatDeleteConfirmId === activeCat.id);
+    deleteBtn.classList.toggle('is-confirming', isConfirming);
+    const labelEl = deleteBtn.querySelector('span');
+    if (labelEl && activeCat) {
+      if (isConfirming) {
+        labelEl.textContent = zh
+          ? `⚠️ 再次点击确认删除「${activeCat.name}」`
+          : `⚠️ Click again to delete "${activeCat.name}"`;
+      } else {
+        labelEl.textContent = zh ? '🗑️ 删除当前自定义形象' : '🗑️ Delete Custom Character';
+      }
+    }
   }
 }
 
@@ -789,6 +820,51 @@ async function handleImportKcatFile(file: File): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     showKcatHint(zh ? `导入失败：${message}` : `Import failed: ${message}`, 'error');
+  } finally {
+    kcatBusy = false;
+    syncKcatActionButtons(catList.find((c) => c.id === settings.catBreed));
+  }
+}
+
+async function handleDeleteKcat(): Promise<void> {
+  if (kcatBusy) return;
+  const zh = isZhUi();
+  const activeCat = catList.find((c) => c.id === settings.catBreed);
+  if (!activeCat || activeCat.builtin !== false) {
+    clearKcatDeleteConfirm();
+    syncKcatActionButtons(activeCat);
+    return;
+  }
+  if (kcatDeleteConfirmId !== activeCat.id) {
+    clearKcatDeleteConfirm();
+    kcatDeleteConfirmId = activeCat.id;
+    kcatDeleteConfirmTimer = window.setTimeout(() => {
+      clearKcatDeleteConfirm();
+      syncKcatActionButtons(catList.find((c) => c.id === settings.catBreed));
+    }, 4500);
+    syncKcatActionButtons(activeCat);
+    return;
+  }
+  clearKcatDeleteConfirm();
+  kcatBusy = true;
+  syncKcatActionButtons(activeCat);
+  try {
+    const removed = await invoke<boolean>('delete_sprite_pack', { id: activeCat.id });
+    if (removed) {
+      showKcatHint(
+        zh ? `✓ 已删除形象：${activeCat.name}` : `✓ Deleted character: ${activeCat.name}`,
+        'ok',
+      );
+      shouldScrollActiveBreed = true;
+    } else {
+      showKcatHint(
+        zh ? '未找到对应外置形象目录' : 'Character pack folder not found',
+        'info',
+      );
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    showKcatHint(zh ? `删除失败：${message}` : `Delete failed: ${message}`, 'error');
   } finally {
     kcatBusy = false;
     syncKcatActionButtons(catList.find((c) => c.id === settings.catBreed));
@@ -2294,6 +2370,9 @@ async function bootstrap(): Promise<void> {
           break;
         case 'export-kcat':
           void handleExportKcat();
+          break;
+        case 'delete-kcat':
+          void handleDeleteKcat();
           break;
         case 'scan-agents':
           void refreshAgentIntegrations(true);
