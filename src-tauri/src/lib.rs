@@ -1373,8 +1373,8 @@ fn get_resolved_locale() -> String {
 
 const PERIODIC_WEBVIEW_TRIM_STARTUP_SETTLE_SECS: u64 = 12;
 const PERIODIC_WEBVIEW_TRIM_CHECK_INTERVAL_SECS: u64 = 30;
-const PERIODIC_WEBVIEW_TRIM_MIN_INTERVAL_SECS: u64 = 90;
-const PERIODIC_WEBVIEW_TRIM_INPUT_QUIET_MS: u64 = 2_500;
+const PERIODIC_WEBVIEW_TRIM_MIN_INTERVAL_SECS: u64 = 300;
+const PERIODIC_WEBVIEW_TRIM_INPUT_QUIET_MS: u64 = 30_000;
 
 /// Pure decision helper for the cross-platform periodic WebView / heap idle trim loop.
 /// Triggers at most once per `min_interval` and only during a brief interaction lull
@@ -1417,6 +1417,9 @@ fn linux_trim_idle_memory(app: &AppHandle, force: bool) {
 }
 
 pub(crate) fn trim_os_idle_memory(app: &AppHandle, force: bool) {
+    if !force && input_hook::has_recent_key_or_click(PERIODIC_WEBVIEW_TRIM_INPUT_QUIET_MS) {
+        return;
+    }
     #[cfg(windows)]
     {
         let _ = app;
@@ -7226,7 +7229,8 @@ fn is_over_interactive_silhouette(rx: f64, ry: f64, layout: &str, peek_edge: &st
         _ => (0.48, 0.25),
     };
     let dx_cat = (rx - cat_cx) / cat_rx;
-    let dy_cat = (ry - 0.49) / 0.27;
+    // Widen upward coverage (ry 0.16..=0.76) so grabbing/hovering upper ears & crown hits reliably.
+    let dy_cat = (ry - 0.46) / 0.30;
     let over_cat = (dx_cat * dx_cat + dy_cat * dy_cat) <= 1.0;
 
     // Tail curve extending to the right of the cat's hip (covering full 2D & 3D resting/swaying tail tips!)
@@ -8384,6 +8388,18 @@ fn start_hit_test_loop(
             //    the initial press landed on our own pet window (never hijacking overlapping apps).
             #[cfg(windows)]
             let win_drag_armed = {
+                // Clear WS_EX_TRANSPARENT before `WindowFromPoint` when the pointer just entered
+                // the interactive area during poll sleep, so fast move+click never misses the pet.
+                let pointer_should_capture = over_banner
+                    || over_tail_picker
+                    || is_treat
+                    || is_fishing
+                    || (!effective_locked && !hover_fade_active && over_interactive);
+                if !is_win7_ulw && pointer_should_capture && last_ignore != Some(false) {
+                    let _ = win.set_ignore_cursor_events(false);
+                    last_ignore = Some(false);
+                    drift_ticks = 0;
+                }
                 let lbtn = input_hook::win_async_primary_button_down()
                     || input_hook::win_hook_left_button_down();
                 if is_drag
@@ -8391,7 +8407,7 @@ fn start_hit_test_loop(
                     || effective_locked
                     || hover_fade_active
                     || is_menu
-                    || is_banner
+                    || over_banner
                     || is_treat
                     || is_fishing
                     || picker_bounds.is_some()
@@ -8416,8 +8432,11 @@ fn start_hit_test_loop(
                             && !WIN_NATIVE_DRAG_ACTIVE.load(Ordering::Acquire)
                         {
                             let dist = ((cx - px) as f64).hypot((cy - py) as f64);
-                            if (dist >= 6.0 && pressed_at.elapsed() >= Duration::from_millis(45))
-                                || dist >= 10.0
+                            let min_drag_px = (5.0 * sf).clamp(5.0, 10.0);
+                            let fast_drag_px = (8.0 * sf).clamp(8.0, 16.0);
+                            if (dist >= min_drag_px
+                                && pressed_at.elapsed() >= Duration::from_millis(24))
+                                || dist >= fast_drag_px
                             {
                                 win_press_start = None;
                                 let app_for_drag = app.clone();
@@ -10545,7 +10564,8 @@ mod side_menu_layout_tests {
         assert_eq!(super::is_over_interactive_silhouette(0.84, 0.75, "65", "right"), (true, true));
         assert_eq!(super::is_over_interactive_silhouette(0.20, 0.50, "65", "right"), (false, false));
 
-        // Normal stance: tail hitbox (including upper/outer resting 3D & 2D tail tip) is interactive without click-through
+        // Normal stance: upper crown/ears (ry ~ 0.18..0.22) AND tail hitbox are interactive without click-through
+        assert_eq!(super::is_over_interactive_silhouette(0.48, 0.18, "65", "none"), (true, true));
         assert_eq!(super::is_over_interactive_silhouette(0.80, 0.58, "65", "none"), (true, false));
         assert_eq!(super::is_over_interactive_silhouette(0.92, 0.42, "65", "none"), (true, false));
         assert_eq!(super::is_over_interactive_silhouette(0.80, 0.58, "98", "none"), (true, false));
@@ -11375,11 +11395,11 @@ mod side_menu_layout_tests {
         use std::time::Duration;
 
         let min_interval = Duration::from_secs(super::PERIODIC_WEBVIEW_TRIM_MIN_INTERVAL_SECS);
-        assert_eq!(min_interval, Duration::from_secs(90));
+        assert_eq!(min_interval, Duration::from_secs(300));
 
         // Too soon since last trim -> skip
         assert!(!super::should_run_periodic_webview_trim(
-            Duration::from_secs(89),
+            Duration::from_secs(299),
             min_interval,
             false,
             false,
@@ -11388,7 +11408,7 @@ mod side_menu_layout_tests {
         ));
         // Exact boundary and idle -> allow
         assert!(super::should_run_periodic_webview_trim(
-            Duration::from_secs(90),
+            Duration::from_secs(300),
             min_interval,
             false,
             false,
@@ -11397,7 +11417,7 @@ mod side_menu_layout_tests {
         ));
         // Past boundary and idle -> allow
         assert!(super::should_run_periodic_webview_trim(
-            Duration::from_secs(120),
+            Duration::from_secs(360),
             min_interval,
             false,
             false,

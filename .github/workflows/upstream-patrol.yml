@@ -1,0 +1,103 @@
+name: Upstream & Health Patrol
+
+on:
+  schedule:
+    # Run every 2 days at 09:30 Asia/Shanghai (01:30 UTC)
+    - cron: '30 1 */2 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  patrol:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify frontend build
+        id: fe_build
+        continue-on-error: true
+        run: npm run build
+
+      - name: Verify Rust unit tests
+        id: rust_test
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Verify bridge & archive tests
+        id: js_test
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($testFile in @(
+            "scripts/test-agent-companion-label.mjs",
+            "scripts/test-cat2d-math.mjs",
+            "scripts/test-handover-compat.mjs",
+            "scripts/test-kcat-archive.mjs",
+            "scripts/test-obs-eye-anchor.mjs",
+            "scripts/test-t3-bridge.mjs"
+          )) {
+            node $testFile
+            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+          }
+          exit $failed
+
+      - name: Run upstream & ecosystem patrol
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/upstream-patrol.mjs --since "2026-12-06T00:00:00Z" --out patrol-report.md
+
+      - name: Publish or update patrol tracker issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FE_OUTCOME: ${{ steps.fe_build.outcome }}
+          RUST_OUTCOME: ${{ steps.rust_test.outcome }}
+          JS_OUTCOME: ${{ steps.js_test.outcome }}
+        shell: pwsh
+        run: |
+          $summary = Get-Content patrol-report.md -Raw
+          $checks = @(
+            "",
+            "## CI Verification Snapshot",
+            "- Frontend build (``npm run build``): **$env:FE_OUTCOME**",
+            "- Rust unit tests (``cargo test --lib``): **$env:RUST_OUTCOME**",
+            "- Core JS test suites: **$env:JS_OUTCOME**",
+            "- Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          ) -join "`n"
+          $body = "$summary`n$checks"
+          $body | Set-Content -Path patrol-issue-body.md -Encoding utf8
+
+          gh label create "upstream-patrol" --description "Automated upstream & health patrol" --color "0E8A16" --force | Out-Null
+          $existing = gh issue list --label "upstream-patrol" --state open --limit 1 --json number --jq '.[0].number'
+          if ($existing) {
+            gh issue edit $existing --body-file patrol-issue-body.md
+          } else {
+            gh issue create --title "🤖 Upstream & Health Patrol Tracker" --label "upstream-patrol" --body-file patrol-issue-body.md
+          }
+          if ($env:FE_OUTCOME -ne "success" -or $env:RUST_OUTCOME -ne "success" -or $env:JS_OUTCOME -ne "success") {
+            Write-Error "One or more verification checks failed; see patrol issue for details."
+            exit 1
+          }

@@ -4206,9 +4206,9 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    // On Windows & macOS (native 120Hz start_pet_drag), wait up to 6px movement or 320ms hold
+    // On Windows & macOS (native 120Hz start_pet_drag), wait up to 4px movement or 320ms hold
     // to cleanly separate Tap (boop nose/head or poke tail) vs Scruff Drag!
-    const DRAG_THRESHOLD_PX = 6;
+    const DRAG_THRESHOLD_PX = 4;
     const TAP_MAX_MS = 320;
     let settled = false;
     let holdTimer: number | null = null;
