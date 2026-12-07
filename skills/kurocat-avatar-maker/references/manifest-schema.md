@@ -16,7 +16,9 @@
 | `id` | string | 唯一英文/短横线 ID（不可与 `black`/`ragdoll`/`dafeiyu`/`xiaoxiyue`/`xiaonuangyang` 重名） | 文件夹名 |
 | `name` | string | 右键菜单与托盘显示名称（最长 48 字符） | 文件夹名 |
 | `emoji` | string | 菜单徽标 Emoji | `"✨"` |
-| `armStyle` | string | 手臂袖口渲染风格：`short_sleeve` / `striped_overall` / `solid_sleeve` / `sailor` / `paw` | `"short_sleeve"` |
+| `armStyle` | string | 手臂袖口渲染风格：`short_sleeve` / `paw_only`（纯趴桌小手，大头Q版推荐）/ `striped_overall` / `solid_sleeve` / `sailor` / `paw` | `"short_sleeve"` |
+| `armWidthScale` | number | 可选，手臂/手掌宽度缩放系数（`0.65~1.45`） | `1.0` |
+| `outlineWidth` | number | 可选，程序手臂/手掌描边粗细（`1.0~3.5`） | `1.9` |
 | `sleeveColor` | CSS 颜色 | 袖口或长袖底色（如 `#688fba`） | 自动采样/默认 |
 | `sleeveStripeColor` | CSS 颜色 | 条纹或肉垫高光色（仅 `striped_overall` / `paw`） | `"#eef4fb"` |
 | `sleeveCuffColor` | CSS 颜色 | 翻边袖口色（仅 `striped_overall` / `solid_sleeve`） | 同 `sleeveColor` |
@@ -45,7 +47,7 @@
 | `cheeks` | `[[x1,y1],[x2,y2]]` | 害羞时附加淡淡腮红与斜线的位置（应低于眼睛） | 自动位于眼睛下方 |
 | `headTopNormY` | number | 头顶归一化 Y 坐标（决定 AI 对话气泡在头顶的留空位置） | `0.08` |
 | `drawW` | number | 2D 舞台绘制逻辑宽度（范围 `180~320`） | `250` |
-| `baseCharY` | number | 人物底边基准 Y（范围 `330~430`，越大整体靠下/贴近键盘） | `390` |
+| `baseCharY` | number | 人物底边基准 Y（范围 `320~430`，越大整体靠下/贴近键盘） | `390` |
 
 ---
 

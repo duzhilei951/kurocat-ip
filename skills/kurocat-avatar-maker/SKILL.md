@@ -12,7 +12,7 @@ description: |
   - 与桌宠无关的海报、PPT、长文排版或普通壁纸生图
 compatibility: Python 3.10+ (Pillow + NumPy) / Works with ANY AI Client (WorkBuddy, Cherry Studio, Claude Code, Cursor, etc.) / KuroCat-IP External Sprite Loader
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   display_name: KuroCat 桌宠形象工坊（小白零编译全兼容版）
   display_name_en: KuroCat Avatar Maker (Universal Beginner-Friendly Edition)
 ---
@@ -64,9 +64,10 @@ python "<skill_dir>/scripts/pack_sprites.py" --check-env
 1. **优先轨道｜如果当前智能体具备生图能力**（例如 **WorkBuddy 内置画图工具**、工作区 `image-engine`、Cherry Studio / Claude / Cursor 中已接入的生图 MCP / 图像生成工具）：
    - **直接由你（AI）动手帮用户画，绝不推给用户自己去第三方网站折腾！**
    - 有用户参考图时：以参考图为主体垫图，生成一张 **2×2 四宫格（或先定妆 `idle` 再依次改 `blink` / `shy` / `happy` / `cross`）**。
-   - **出图生图自审（必守 2 条铁律）**：
-     1. **必须无手臂（Armless）**：齐胸/齐腰正面半身，双肩干净截断收束，**绝对不能出现左右胳膊或手掌**（否则上桌后与程序实时渲染的机械/矢量双手打架变成“四只手”）。
-     2. **纯白背景（`#FFFFFF`）+ 无网格边框**：宫格之间留足纯白空隙，不画分割线、气泡或文字，方便脚本自动拆图与保护眼白/白衣完好无损。
+   - **出图生图自审（必守 3 条铁律）**：
+     1. **必须无手臂 + 严格正面对称（Armless Strict Front View）**：严格正面平视居中构图（**禁止 3/4 侧身/侧脸**），双肩两侧干净收束，**长发自然垂落于双肩后方**（避免大面积披肩长发盖住肩部外缘），**绝对不能出现左右胳膊或手掌**（否则上桌后与程序实时渲染的动态双手打架变成“四只手”）。
+     2. **竖向齐腰半身（防沉进键盘）**：**头部约占人物高度 45%~55%**，必须留出清晰脖颈、完整双肩以及胸部以下的衣摆躯干（供桌宠放在键盘后面遮挡）；切忌画成“大头+极窄领口”，否则上桌后下巴和肩膀会陷进键盘里、手臂长在脸上！
+     3. **纯白背景（`#FFFFFF`）+ 无网格边框**：宫格之间留足纯白空隙，不画分割线、气泡或文字，方便脚本自动拆图与保护眼白/白衣完好无损。
    - 画完后你亲自看一眼生成结果：如果仍带了明显手臂或背景太杂，主动调整提示词重画一次，直到干净满意再交给用户确认或直接进入 Stage 2！
 
 2. **保底轨道｜如果当前智能体纯文本、没有任何生图工具/API**：
@@ -80,7 +81,7 @@ python "<skill_dir>/scripts/pack_sprites.py" --check-env
 拿到纯白底无手臂角色图（单张 / 多张 / 宫格）后，AI 自动完成全部技术处理：
 
 ### 1. 自动推断配置（无需让用户手写 JSON）
-- `armStyle`：观察角色穿着自动匹配——T 恤/夏装选 `short_sleeve`、条纹衫/背带裤选 `striped_overall`、纯色卫衣/外套/毛衣选 `solid_sleeve`、水手服选 `sailor`、毛绒宠物选 `paw`。
+- `armStyle`：观察角色穿着与头身比自动匹配——**大头 Q 版 / 长发披肩 / 侧颜或高耳萌宠优先选 `paw_only`（纯趴桌小手，零肩根穿帮）**；T 恤/夏装选 `short_sleeve`、条纹衫/背带裤选 `striped_overall`、纯色卫衣/外套/毛衣选 `solid_sleeve`、水手服选 `sailor`、毛绒宠物选 `paw`。
 - `liveEyesEnabled`：默认保持 `false`（100% 保留原图灵动大眼 + 多表情切换，绝不出现错位漂浮眼珠）。
 
 ### 2. 一键打包与锚点可视化预览
@@ -98,7 +99,8 @@ python "<skill_dir>/scripts/pack_sprites.py" --id "<auto_id>" --name "<角色名
 运行完后，**你必须亲自读取检查 `preview_sheet.png`** 并向用户展示关键确认点：
 1. 背景是否已透明干净，人物眼白与白色衣物是否完好无空洞；
 2. 画幅内是否干净无多余原始手臂；
-3. 红色十字（`shL`/`shR`）是否落在肩膀两侧、蓝色十字（`eyeL`/`eyeR`）是否贴近双眼高度（大头 Q 版娃娃若十字偏高，立即追加 `--eye-y 0.45 --sh-y 0.65` 重跑一次即可对齐！）。
+3. 红色十字（`shL`/`shR`）是否落在脖颈下方的真实肩膀两侧、蓝色十字（`eyeL`/`eyeR`）是否贴近双眼瞳孔高度（若偏位立即用 `--eye-y` / `--sh-y` 微调重跑）；
+4. **防挡键盘门禁（看橙色虚线 `KB TOP`！）**：橙色虚线 `KB TOP` 代表桌面键盘最上沿。**人物下巴、衣领与红色肩十字（`shL`/`shR`）必须明显高出 `KB TOP` 虚线**，只留胸腰下摆自然落在虚线下方（否则上桌后会陷进键盘、手臂从脸上长出来！若太贴近虚线，立即追加 `--base-char-y 360` 或更小值往上抬升重跑）。
 
 ---
 

@@ -7,7 +7,7 @@
 ## 1. 环境要求
 
 ### 通用前端 & Bridge 测试环境
-- **Node.js**：`20+`（推荐 `v22` / `v24`，CI 使用 `node-version: 22`）
+- **Node.js**：`22.6+`（推荐 `v22` / `v24`，CI 使用 `node-version: 22`；`scripts/test-*.mjs` 直接导入 `.ts` 源码，需 Node `22.6+` 原生 TypeScript 类型剥离支持，或使用 `npx tsx`）
 - **Python**（可选，用于 `kurocat-avatar-maker` 技能脚本本地调试）：`3.10+` + `pillow`、`numpy`
 
 ### 桌面端 Rust + Tauri v2 原生编译环境

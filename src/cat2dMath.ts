@@ -128,5 +128,5 @@ export function computeExternalSpriteBaseCharY(params: ExternalSpritePlacementPa
     return baseCharY;
   }
   const lifted = baseCharY - (shWorldY - maxSafeShWorldY);
-  return Math.max(336, Math.min(430, Math.round(lifted * 10) / 10));
+  return Math.max(320, Math.min(430, Math.round(lifted * 10) / 10));
 }

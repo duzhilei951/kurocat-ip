@@ -818,9 +818,20 @@ pub fn install_sprite_pack_files_in(
     } else {
         manifest.id.trim()
     };
-    let clean_id = sanitize_cat_id(raw_id);
-    if clean_id == "custom" && !raw_id.eq_ignore_ascii_case("custom") {
+    if raw_id.is_empty() {
         return Err("manifest.json 中缺少有效角色 id / name".to_string());
+    }
+    let mut clean_id = sanitize_cat_id(raw_id);
+    // When `raw_id` contains only non-ASCII characters (e.g. pure Chinese name with no ASCII `id`),
+    // `sanitize_cat_id` falls back to `"custom-cat"`. Derive a deterministic short hash so distinct
+    // Chinese-named packs never collide or silently overwrite each other.
+    if clean_id == "custom-cat" && !raw_id.eq_ignore_ascii_case("custom-cat") {
+        let mut hash: u32 = 0x811c_9dc5;
+        for b in raw_id.as_bytes() {
+            hash ^= u32::from(*b);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        clean_id = format!("custom-{hash:08x}");
     }
     if is_reserved_builtin_cat_id(&clean_id) || is_builtin_sprite_breed(&clean_id) {
         return Err(format!("角色 ID '{clean_id}' 与内置角色冲突，导入已拒绝"));
@@ -935,13 +946,21 @@ pub fn save_export_file_to_downloads(file_name: &str, base64_data: &str) -> Resu
 
     let mut out_path = dest_dir.join(format!("{stem}.kcat"));
     if out_path.exists() {
+        let mut resolved = None;
         for idx in 2..=99u32 {
             let candidate = dest_dir.join(format!("{stem}-{idx}.kcat"));
             if !candidate.exists() {
-                out_path = candidate;
+                resolved = Some(candidate);
                 break;
             }
         }
+        out_path = resolved.unwrap_or_else(|| {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(100);
+            dest_dir.join(format!("{stem}-{ts}.kcat"))
+        });
     }
     fs::write(&out_path, bytes).map_err(|e| format!("保存导出包失败: {e}"))?;
     Ok(out_path.to_string_lossy().to_string())
@@ -2026,6 +2045,46 @@ mod tests {
         assert_eq!(delete_sprite_pack_in(&base, "mochi-cat").unwrap(), false);
         assert!(delete_sprite_pack_in(&base, "dafeiyu").is_err());
         assert!(delete_sprite_pack_in(&base, "black").is_err());
+
+        // Pure non-ASCII Chinese names without ASCII `id` must receive distinct hashed IDs,
+        // while missing both `id` and `name` must be rejected.
+        let cn1 = vec![
+            SpritePackBundleFile {
+                name: "manifest.json".to_string(),
+                base64: encode_base64(r#"{"name":"狐耳少年"}"#.as_bytes()),
+            },
+            SpritePackBundleFile {
+                name: "idle.png".to_string(),
+                base64: encode_base64(png_bytes),
+            },
+        ];
+        let cn2 = vec![
+            SpritePackBundleFile {
+                name: "manifest.json".to_string(),
+                base64: encode_base64(r#"{"name":"兔耳少女"}"#.as_bytes()),
+            },
+            SpritePackBundleFile {
+                name: "idle.png".to_string(),
+                base64: encode_base64(png_bytes),
+            },
+        ];
+        let cn1_id = install_sprite_pack_files_in(&base, cn1).unwrap();
+        let cn2_id = install_sprite_pack_files_in(&base, cn2).unwrap();
+        assert_ne!(cn1_id, cn2_id);
+        assert!(cn1_id.starts_with("custom-") && cn2_id.starts_with("custom-"));
+        assert!(base.join(&cn1_id).is_dir() && base.join(&cn2_id).is_dir());
+
+        let empty_meta = vec![
+            SpritePackBundleFile {
+                name: "manifest.json".to_string(),
+                base64: encode_base64(br#"{"id":"   ","name":""}"#),
+            },
+            SpritePackBundleFile {
+                name: "idle.png".to_string(),
+                base64: encode_base64(png_bytes),
+            },
+        ];
+        assert!(install_sprite_pack_files_in(&base, empty_meta).is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

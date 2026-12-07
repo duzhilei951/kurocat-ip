@@ -238,4 +238,13 @@ test('external sprite placement lifts low-shoulder chibi packs clear of keyboard
     keyboardLayout: '65',
   });
   assert.ok(lifted65 > liftedMac && lifted65 < 390);
+
+  // Tall-ear / very low-shoulder character (sh_y = 0.84) can lift down to 320 instead of stopping at 336
+  const liftedLow = computeExternalSpriteBaseCharY({
+    baseCharY: 390,
+    drawW: 250,
+    shoulderNormY: 0.84,
+    keyboardLayout: 'macbook',
+  });
+  assert.ok(liftedLow < 336 && liftedLow >= 320, `expected lift down to 320..335, got ${liftedLow}`);
 });

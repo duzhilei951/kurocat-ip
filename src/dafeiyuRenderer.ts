@@ -21,7 +21,7 @@ import {
 import { computeExternalSpriteBaseCharY } from './cat2dMath';
 
 export type SpriteCharacterId = string;
-type ArmStyle = 'sailor' | 'striped_overall' | 'toddler_short' | 'solid_sleeve' | 'paw';
+type ArmStyle = 'sailor' | 'striped_overall' | 'toddler_short' | 'solid_sleeve' | 'paw' | 'paw_only';
 
 function safeRoundRect(
   ctx: CanvasRenderingContext2D,
@@ -132,6 +132,9 @@ interface CharacterProfile {
   headTopNormY: number;
   hasTail: boolean;
   armStyle: ArmStyle;
+  armWidthScale?: number;
+  outlineWidth?: number;
+  isExternalSprite?: boolean;
   sleeveColor: string;
   sleeveStripeColor: string;
   sleeveCuffColor: string;
@@ -499,7 +502,9 @@ function normalizeArmStyle(raw?: string | null): ArmStyle {
   if (s === 'sailor') return 'sailor';
   if (s === 'striped' || s === 'striped_overall') return 'striped_overall';
   if (s === 'solid' || s === 'solid_sleeve' || s === 'long_sleeve') return 'solid_sleeve';
+  if (s === 'paw_only' || s === 'bongo' || s === 'hands_only') return 'paw_only';
   if (s === 'paw') return 'paw';
+  if (s === 'short_sleeve' || s === 'toddler_short') return 'toddler_short';
   return 'toddler_short';
 }
 
@@ -513,7 +518,7 @@ function buildExternalProfile(id: string): CharacterProfile {
       : 250;
   const baseCharYBase =
     typeof m?.baseCharY === 'number' && Number.isFinite(m.baseCharY)
-      ? Math.max(330, Math.min(430, m.baseCharY))
+      ? Math.max(320, Math.min(430, m.baseCharY))
       : 390;
   const eyeL: readonly [number, number] =
     Array.isArray(m?.eyeL) && m.eyeL.length === 2 ? [m.eyeL[0], m.eyeL[1]] : [0.41, 0.42];
@@ -561,6 +566,15 @@ function buildExternalProfile(id: string): CharacterProfile {
         : 0.08,
     hasTail: false,
     armStyle: normalizeArmStyle(m?.armStyle),
+    armWidthScale:
+      typeof m?.armWidthScale === 'number' && Number.isFinite(m.armWidthScale)
+        ? Math.max(0.65, Math.min(1.45, m.armWidthScale))
+        : 1.0,
+    outlineWidth:
+      typeof m?.outlineWidth === 'number' && Number.isFinite(m.outlineWidth)
+        ? Math.max(1.0, Math.min(3.5, m.outlineWidth))
+        : 1.9,
+    isExternalSprite: true,
     sleeveColor,
     sleeveStripeColor: m?.sleeveStripeColor || '#eef4fb',
     sleeveCuffColor: m?.sleeveCuffColor || sleeveColor,
@@ -2007,21 +2021,32 @@ export class DaFeiYuRenderer {
 
     ctx.save();
 
-    if (style === 'striped_overall' || style === 'solid_sleeve' || style === 'paw') {
+    const wScale = prof.armWidthScale ?? 1.0;
+    const lineW = prof.outlineWidth ?? 1.9;
+    const featherShoulder = Boolean(prof.isExternalSprite);
+
+    if (style === 'paw_only') {
+      // Bongo-style tabletop paws only: omit the entire shoulder-to-wrist tube so big-head
+      // / long-hair / 3-4 chibi portraits never get shoulder bulbs or face clipping.
+      ctx.fillStyle = 'rgba(24, 26, 46, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(px, py + 4.5, 9.2 * wScale, 5.2 * wScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (style === 'striped_overall' || style === 'solid_sleeve' || style === 'paw') {
       const wristDist = Math.max(14, len - 10);
       const wx = sx + ux * wristDist;
       const wy = sy + uy * wristDist;
-      const rSh = 9.0;
-      const rCuff = 10.2;
+      const rSh = 9.0 * wScale;
+      const rCuff = 10.2 * wScale;
       const midX = (sx + wx) * 0.5 + nx * (sgn * 2.2);
       const midY = (sy + wy) * 0.5 + ny * (sgn * 2.2);
 
       const armPath = () => {
         ctx.beginPath();
         ctx.moveTo(sx + nx * rSh, sy + ny * rSh);
-        ctx.quadraticCurveTo(midX + nx * 10.0, midY + ny * 10.0, wx + nx * rCuff, wy + ny * rCuff);
+        ctx.quadraticCurveTo(midX + nx * 10.0 * wScale, midY + ny * 10.0 * wScale, wx + nx * rCuff, wy + ny * rCuff);
         ctx.lineTo(wx - nx * rCuff, wy - ny * rCuff);
-        ctx.quadraticCurveTo(midX - nx * 10.0, midY - ny * 10.0, sx - nx * rSh, sy - ny * rSh);
+        ctx.quadraticCurveTo(midX - nx * 10.0 * wScale, midY - ny * 10.0 * wScale, sx - nx * rSh, sy - ny * rSh);
         ctx.closePath();
       };
 
@@ -2029,37 +2054,52 @@ export class DaFeiYuRenderer {
       armPath();
       ctx.clip();
       const baseGrad = ctx.createLinearGradient(sx, sy, wx, wy);
-      baseGrad.addColorStop(0, prof.sleeveColor);
-      baseGrad.addColorStop(0.5, prof.sleeveColor);
+      if (featherShoulder) {
+        baseGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        baseGrad.addColorStop(0.22, prof.sleeveColor);
+      } else {
+        baseGrad.addColorStop(0, prof.sleeveColor);
+      }
+      baseGrad.addColorStop(0.55, prof.sleeveColor);
       baseGrad.addColorStop(1, prof.sleeveCuffColor);
       ctx.fillStyle = baseGrad;
       ctx.fillRect(Math.min(sx, wx) - 30, Math.min(sy, wy) - 30, Math.abs(wx - sx) + 60, Math.abs(wy - sy) + 60);
 
       if (style === 'striped_overall') {
         ctx.strokeStyle = prof.sleeveStripeColor;
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.4 * wScale;
         for (const frac of [-0.55, 0, 0.55]) {
           ctx.beginPath();
           ctx.moveTo(sx + nx * (rSh * frac), sy + ny * (rSh * frac));
-          ctx.quadraticCurveTo(midX + nx * (10.0 * frac), midY + ny * (10.0 * frac), wx + nx * (rCuff * frac), wy + ny * (rCuff * frac));
+          ctx.quadraticCurveTo(midX + nx * (10.0 * wScale * frac), midY + ny * (10.0 * wScale * frac), wx + nx * (rCuff * frac), wy + ny * (rCuff * frac));
           ctx.stroke();
         }
       }
       ctx.restore();
 
-      ctx.fillStyle = prof.sleeveColor;
-      ctx.beginPath();
-      ctx.arc(sx, sy, rSh - 0.5, 0, Math.PI * 2);
-      ctx.fill();
+      if (!featherShoulder) {
+        ctx.fillStyle = prof.sleeveColor;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rSh - 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
-      ctx.strokeStyle = prof.sleeveOutlineColor;
-      ctx.lineWidth = 2.0;
+      if (featherShoulder) {
+        const strokeGrad = ctx.createLinearGradient(sx, sy, wx, wy);
+        strokeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        strokeGrad.addColorStop(0.24, prof.sleeveOutlineColor);
+        strokeGrad.addColorStop(1, prof.sleeveOutlineColor);
+        ctx.strokeStyle = strokeGrad;
+      } else {
+        ctx.strokeStyle = prof.sleeveOutlineColor;
+      }
+      ctx.lineWidth = lineW;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(sx + nx * rSh, sy + ny * rSh);
-      ctx.quadraticCurveTo(midX + nx * 10.0, midY + ny * 10.0, wx + nx * rCuff, wy + ny * rCuff);
+      ctx.quadraticCurveTo(midX + nx * 10.0 * wScale, midY + ny * 10.0 * wScale, wx + nx * rCuff, wy + ny * rCuff);
       ctx.moveTo(sx - nx * rSh, sy - ny * rSh);
-      ctx.quadraticCurveTo(midX - nx * 10.0, midY - ny * 10.0, wx - nx * rCuff, wy - ny * rCuff);
+      ctx.quadraticCurveTo(midX - nx * 10.0 * wScale, midY - ny * 10.0 * wScale, wx - nx * rCuff, wy - ny * rCuff);
       ctx.stroke();
 
       if (style !== 'paw') {
@@ -2068,7 +2108,7 @@ export class DaFeiYuRenderer {
         ctx.rotate(ang + Math.PI / 2);
         ctx.fillStyle = prof.sleeveCuffColor;
         ctx.strokeStyle = prof.sleeveOutlineColor;
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = Math.max(1.2, lineW * 0.9);
         ctx.beginPath();
         safeRoundRect(ctx, -rCuff - 0.5, -3.5, (rCuff + 0.5) * 2, 7.0, 3.5);
         ctx.fill();
@@ -2083,8 +2123,8 @@ export class DaFeiYuRenderer {
       const wristDist = Math.max(12, len - 8);
       const wx = sx + ux * wristDist;
       const wy = sy + uy * wristDist;
-      const rSh = 8.4;
-      const rWr = 7.4;
+      const rSh = 8.4 * wScale;
+      const rWr = 7.4 * wScale;
       const midX = (ax + wx) * 0.5 + nx * (sgn * 2.0);
       const midY = (ay + wy) * 0.5 + ny * (sgn * 2.0);
 
@@ -2093,51 +2133,67 @@ export class DaFeiYuRenderer {
       skinGrad.addColorStop(0.55, prof.skinColor);
       skinGrad.addColorStop(1, prof.skinShadowColor);
 
+      ctx.save();
+      if (featherShoulder) {
+        ctx.globalAlpha *= 0.94;
+      }
       ctx.beginPath();
       ctx.moveTo(ax + nx * rSh, ay + ny * rSh);
-      ctx.quadraticCurveTo(midX + nx * 8.4, midY + ny * 8.4, wx + nx * rWr, wy + ny * rWr);
+      ctx.quadraticCurveTo(midX + nx * 8.4 * wScale, midY + ny * 8.4 * wScale, wx + nx * rWr, wy + ny * rWr);
       ctx.lineTo(wx - nx * rWr, wy - ny * rWr);
-      ctx.quadraticCurveTo(midX - nx * 8.4, midY - ny * 8.4, ax - nx * rSh, ay - ny * rSh);
+      ctx.quadraticCurveTo(midX - nx * 8.4 * wScale, midY - ny * 8.4 * wScale, ax - nx * rSh, ay - ny * rSh);
       ctx.closePath();
       ctx.fillStyle = skinGrad;
       ctx.fill();
 
-      ctx.strokeStyle = prof.skinOutlineColor;
-      ctx.lineWidth = 1.8;
+      if (featherShoulder) {
+        const skinStrokeGrad = ctx.createLinearGradient(ax, ay, wx, wy);
+        skinStrokeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        skinStrokeGrad.addColorStop(0.22, prof.skinOutlineColor);
+        skinStrokeGrad.addColorStop(1, prof.skinOutlineColor);
+        ctx.strokeStyle = skinStrokeGrad;
+      } else {
+        ctx.strokeStyle = prof.skinOutlineColor;
+      }
+      ctx.lineWidth = Math.max(1.2, lineW * 0.92);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(ax + nx * rSh, ay + ny * rSh);
-      ctx.quadraticCurveTo(midX + nx * 8.4, midY + ny * 8.4, wx + nx * rWr, wy + ny * rWr);
+      ctx.quadraticCurveTo(midX + nx * 8.4 * wScale, midY + ny * 8.4 * wScale, wx + nx * rWr, wy + ny * rWr);
       ctx.moveTo(ax - nx * rSh, ay - ny * rSh);
-      ctx.quadraticCurveTo(midX - nx * 8.4, midY - ny * 8.4, wx - nx * rWr, wy - ny * rWr);
-      ctx.stroke();
-
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(ang + Math.PI / 2);
-      ctx.fillStyle = prof.sleeveColor;
-      ctx.strokeStyle = prof.sleeveOutlineColor;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 10.8, 7.2, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.quadraticCurveTo(midX - nx * 8.4 * wScale, midY - ny * 8.4 * wScale, wx - nx * rWr, wy - ny * rWr);
       ctx.stroke();
       ctx.restore();
+
+      if (!featherShoulder) {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(ang + Math.PI / 2);
+        ctx.fillStyle = prof.sleeveColor;
+        ctx.strokeStyle = prof.sleeveOutlineColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 10.8, 7.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // Plump soft 3D-chibi hand / paw matching character skin & outline palette
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(ang);
-    const rx = 8.4 * (1 + squash * 0.14);
-    const ry = 8.0 * (1 - squash * 0.10);
+    const handScale = style === 'paw_only' ? Math.max(1.0, wScale * 1.1) : wScale;
+    const rx = 8.4 * handScale * (1 + squash * 0.14);
+    const ry = 8.0 * handScale * (1 - squash * 0.10);
     const handGrad = ctx.createRadialGradient(-2.0, -2.0, 1.0, 0.5, 0.5, rx * 1.15);
     handGrad.addColorStop(0, prof.skinHighlightColor);
     handGrad.addColorStop(0.45, prof.skinColor);
     handGrad.addColorStop(1, prof.skinShadowColor);
     ctx.fillStyle = handGrad;
     ctx.strokeStyle = prof.skinOutlineColor;
-    ctx.lineWidth = 1.9;
+    ctx.lineWidth = lineW;
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -2370,7 +2426,12 @@ export class DaFeiYuRenderer {
         ctx.beginPath();
         ctx.ellipse(6.1, 0, 3.2, 9.4, 0, 0, Math.PI * 2);
         ctx.fill();
-      } else if (style === 'striped_overall' || style === 'solid_sleeve' || style === 'paw') {
+      } else if (
+        style === 'striped_overall' ||
+        style === 'solid_sleeve' ||
+        style === 'paw' ||
+        style === 'paw_only'
+      ) {
         ctx.fillStyle = prof.sleeveColor;
         ctx.strokeStyle = prof.sleeveOutlineColor;
         ctx.lineWidth = 2.0;
@@ -2378,7 +2439,7 @@ export class DaFeiYuRenderer {
         safeRoundRect(ctx, -18, -9.5, 24, 19, 4);
         ctx.fill();
         ctx.stroke();
-        if (style !== 'paw') {
+        if (style !== 'paw' && style !== 'paw_only') {
           ctx.fillStyle = prof.sleeveCuffColor;
           ctx.beginPath();
           safeRoundRect(ctx, 2, -10.2, 6, 20.4, 3);

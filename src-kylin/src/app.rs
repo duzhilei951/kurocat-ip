@@ -2770,8 +2770,11 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
             match serde_json::from_value::<Vec<crate::cats::SpritePackBundleFile>>(files_val) {
                 Ok(files) => match crate::cats::install_sprite_pack_files(files) {
                     Ok(id) => {
-                        let mut patch = state.settings.lock().unwrap().clone();
-                        patch.cat_breed = id.clone();
+                        let patch = {
+                            let mut guard = state.settings.lock().unwrap();
+                            guard.cat_breed = id.clone();
+                            guard.clone()
+                        };
                         let _ = try_save_settings(&patch);
                         reload_and_emit_all(app);
                         json_ok(json!(id))
@@ -2779,6 +2782,41 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
                     Err(e) => IpcReply::Error(e),
                 },
                 Err(e) => IpcReply::Error(format!("角色包文件列表解析失败: {e}")),
+            }
+        }
+        "delete_sprite_pack" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let clean_id = crate::cats::sanitize_cat_id(&id);
+            match crate::cats::delete_sprite_pack(&clean_id).and_then(|removed| {
+                if removed {
+                    Ok(true)
+                } else {
+                    crate::cats::delete_custom_cat(&clean_id)
+                }
+            }) {
+                Ok(removed) => {
+                    if removed {
+                        let fallback_patch = {
+                            let mut guard = state.settings.lock().unwrap();
+                            if guard.cat_breed == clean_id {
+                                guard.cat_breed = "black".to_string();
+                                Some(guard.clone())
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(patch) = fallback_patch {
+                            let _ = try_save_settings(&patch);
+                        }
+                        reload_and_emit_all(app);
+                    }
+                    json_ok(json!(removed))
+                }
+                Err(e) => IpcReply::Error(e),
             }
         }
         "save_kcat_file" => {

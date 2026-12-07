@@ -50,6 +50,8 @@ export interface SpritePackManifest {
   cheeks?: readonly [readonly [number, number], readonly [number, number]];
   drawW?: number;
   baseCharY?: number;
+  armWidthScale?: number;
+  outlineWidth?: number;
   liveEyesEnabled?: boolean;
   eyeIrisPalette?: ExternalSpriteEyePalette;
   eyes?: ReadonlyArray<ExternalSpriteEyeSocket>;
