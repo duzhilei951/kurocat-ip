@@ -618,19 +618,27 @@ fn apply_t3_snapshot(threads: &[Value], states: &mut HashMap<String, TrackedStat
 
         let prov = t
             .get("providerKind")
+            .or_else(|| t.get("providerInstanceId"))
+            .or_else(|| t.get("provider"))
             .and_then(|v| v.as_str())
             .map(provider_name)
             .unwrap_or_else(|| "T3".to_string());
         let raw_title = t.get("title").and_then(|v| v.as_str()).unwrap_or("");
         let title = short_title(raw_title, &prov);
-        let next_status = status_from_snapshot(
+        let settled = t.get("settled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let mut next_status = status_from_snapshot(
             t.get("workState")
                 .or_else(|| t.get("status"))
                 .and_then(|v| v.as_str())
                 .unwrap_or(""),
         );
+        if next_status == ClientStatus::Waiting && settled {
+            next_status = ClientStatus::Idle;
+        }
         let run_id = t
             .get("activeRunId")
+            .or_else(|| t.get("latestRunId"))
+            .or_else(|| t.get("runId"))
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
@@ -1076,7 +1084,7 @@ pub fn start_native_bridge_watcher<F>(
                     last_snapshot_at = now;
                     let params = json!({
                         "name": "t3_thread_list",
-                        "arguments": { "includeArchived": false, "limit": 50 },
+                        "arguments": { "allProjects": true, "limit": 200 },
                     });
                     if let Some(res) = t3.mcp_call("tools/call", params, Some("t3_thread_list")) {
                         if let Some(text) = res
@@ -1168,16 +1176,19 @@ mod tests {
         apply_t3_snapshot(&completed, &mut states, 9000);
         assert_eq!(states["t3:th-1"].status, ClientStatus::Idle);
 
-        // New run-2 triggers working again
+        // New run-2 triggers working again (also verifies T3 Code 0.1.14 providerInstanceId + latestRunId)
         let running2 = vec![json!({
             "threadId": "th-1",
-            "providerKind": "antigravity",
+            "providerInstanceId": "antigravity",
             "title": "修桥接常驻",
-            "workState": "running",
-            "activeRunId": "run-2"
+            "status": "running",
+            "settled": false,
+            "latestRunId": "run-2"
         })];
         apply_t3_snapshot(&running2, &mut states, 10000);
         assert_eq!(states["t3:th-1"].status, ClientStatus::Working);
+        assert_eq!(states["t3:th-1"].provider, "Antigravity");
+        assert_eq!(states["t3:th-1"].active_run_id, "run-2");
     }
 
     #[test]
