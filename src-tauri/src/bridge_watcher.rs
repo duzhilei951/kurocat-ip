@@ -501,7 +501,7 @@ impl T3Client {
 
 fn status_from_snapshot(raw: &str) -> ClientStatus {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "running" | "starting" | "preparing" | "queued" => ClientStatus::Working,
+        "working" | "running" | "starting" | "preparing" | "queued" => ClientStatus::Working,
         "waiting" => ClientStatus::Waiting,
         "completed" => ClientStatus::Done,
         "error" | "failed" | "interrupted" => ClientStatus::Error,
@@ -768,14 +768,15 @@ fn apply_cherry_log_line(
         return false;
     }
 
-    let is_stream_start = (module_name == "AiService"
-        && (msg.starts_with("fetchChatCompletion") || msg == "Start processing message"))
-        || ((module_name == "ProxyStreamService"
-            || module_name == "GatewayRequest"
-            || module_name == "ApiGateway")
-            && (msg.contains("Stream")
-                || msg.contains("chat/completions")
-                || msg.contains("API request started")));
+    let is_stream_start = !msg.to_ascii_lowercase().contains("completed")
+        && ((module_name == "AiService"
+            && (msg.starts_with("fetchChatCompletion") || msg == "Start processing message"))
+            || ((module_name == "ProxyStreamService"
+                || module_name == "GatewayRequest"
+                || module_name == "ApiGateway")
+                && (msg.contains("Stream")
+                    || msg.contains("chat/completions")
+                    || msg.contains("API request started"))));
 
     if is_stream_start {
         if let Some(m) = obj
