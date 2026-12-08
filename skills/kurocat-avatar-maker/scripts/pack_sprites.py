@@ -551,6 +551,87 @@ def calibrate_manifest(
     return manifest
 
 
+def evaluate_quality_gates(
+    idle_clean: Image.Image,
+    idle_canvas: Image.Image,
+    manifest: dict,
+    frame_count: int,
+    skin_overridden: bool,
+) -> Tuple[List[dict], bool]:
+    """Run deterministic quality checks and return structured machine-readable diagnostics."""
+    diags: List[dict] = []
+    clean_alpha = np.array(idle_clean.convert("RGBA"), dtype=np.uint8)[:, :, 3]
+    ch, cw = clean_alpha.shape
+    pad = max(2, min(8, ch // 40, cw // 40))
+
+    # 1. Border opacity check on matted image (catches unkeyed solid/gradient backgrounds)
+    top_strip = clean_alpha[:pad, :] > 40
+    left_strip = clean_alpha[:, :pad] > 40
+    right_strip = clean_alpha[:, -pad:] > 40
+    border_total = top_strip.size + left_strip.size + right_strip.size
+    border_opaque = int(np.sum(top_strip) + np.sum(left_strip) + np.sum(right_strip))
+    border_ratio = border_opaque / max(1, border_total)
+    if border_ratio > 0.18:
+        diags.append({
+            "code": "BG_NOT_TRANSPARENT",
+            "severity": "error",
+            "metric": round(border_ratio, 3),
+            "hint": "Outer perimeter of matted image still has opaque pixels; re-run with higher --tolerance (e.g. 54) or regenerate on pure #FFFFFF background.",
+        })
+
+    arr = np.array(idle_canvas.convert("RGBA"), dtype=np.uint8)
+    h, w = arr.shape[:2]
+    alpha = arr[:, :, 3]
+
+    # 2. Subject bbox coverage check
+    ys, xs = np.where(alpha > 40)
+    if len(xs) == 0 or (xs.max() - xs.min()) < w * 0.28 or (ys.max() - ys.min()) < h * 0.34:
+        diags.append({
+            "code": "TINY_SUBJECT",
+            "severity": "warn",
+            "hint": "Character silhouette is very small inside 448x556 frame; crop tighter around waist-up portrait.",
+        })
+
+    # 3. Shoulder-to-keyboard clearance check
+    draw_h = float(manifest.get("drawW", 250.0)) * (278.0 / 224.0)
+    sh_y = float(manifest.get("shL", [0.36, 0.60])[1])
+    base_y = float(manifest.get("baseCharY", 390.0))
+    sh_world_y = base_y - (1.0 - sh_y) * draw_h
+    if sh_world_y > 278.0 and manifest.get("armStyle") != "paw_only":
+        diags.append({
+            "code": "SHOULDER_CLIPPING_RISK",
+            "severity": "warn",
+            "metric": round(sh_world_y, 1),
+            "hint": "Shoulder anchor sits close to keyboard top (y=307..316); lower --base-char-y or use --arm-style paw_only if needed.",
+        })
+
+    # 4. Skin color warmth check (catches cool-toned hair/hat sampled as skin)
+    if not skin_overridden:
+        skin_hex = str(manifest.get("skinColor", "")).lstrip("#")
+        if len(skin_hex) == 6:
+            try:
+                sr, sg, sb = int(skin_hex[0:2], 16), int(skin_hex[2:4], 16), int(skin_hex[4:6], 16)
+                if sr <= sg or (sr - sb) < 4:
+                    diags.append({
+                        "code": "SKIN_COLOR_SUSPECT",
+                        "severity": "warn",
+                        "metric": f"#{skin_hex}",
+                        "hint": "Auto-sampled skinColor looks cool-toned; inspect preview_sheet.png or pass --skin-color #fbd0b4.",
+                    })
+            except ValueError:
+                pass
+
+    if frame_count <= 1:
+        diags.append({
+            "code": "SINGLE_FRAME_ONLY",
+            "severity": "info",
+            "hint": "Only idle frame packed; pass 2x2 --sheet or --blink/--shy/--happy for full expressions.",
+        })
+
+    quality_ok = not any(d["severity"] == "error" for d in diags)
+    return diags, quality_ok
+
+
 def draw_checkerboard(w: int, h: int, cell: int = 16) -> Image.Image:
     ys, xs = np.indices((h, w))
     even = ((xs // cell) + (ys // cell)) % 2 == 0
@@ -738,6 +819,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
     # Extras
     p.add_argument("--preview-sheet", action="store_true", help="Write preview_sheet.png with anchor crosshairs")
+    p.add_argument("--strict", action="store_true", help="Exit non-zero (3) if quality gates emit any severity=error diagnostic")
     p.add_argument("--install", action="store_true", help="Copy finished pack to local KuroCat sprites/<id>/")
     p.add_argument("--sprites-dir", help="Override KuroCat sprites root directory when using --install")
     p.add_argument("--export-kcat", help="Optional output path to export a shareable .kcat package (e.g. out/my-avatar.kcat)")
@@ -793,9 +875,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     out_dir = Path(args.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Process idle first to compute reference subject scale
-    idle_clean = remove_exterior_background(raw_images["idle"], args.bg_mode, args.tolerance)
+    # Process idle first to compute reference subject scale (with self-healing tolerance bump if needed)
+    auto_repairs: List[str] = []
+    effective_tol = args.tolerance
+    idle_clean = remove_exterior_background(raw_images["idle"], args.bg_mode, effective_tol)
     idle_canvas, ref_scale = normalize_to_canvas(idle_clean)
+    tmp_manifest = calibrate_manifest(idle_canvas, args)
+    pre_diags, _ = evaluate_quality_gates(
+        idle_clean, idle_canvas, tmp_manifest, len(raw_images), bool(args.skin_color)
+    )
+    if any(d["code"] == "BG_NOT_TRANSPARENT" for d in pre_diags) and effective_tol < 52.0 and args.bg_mode != "none":
+        effective_tol = 54.0
+        idle_clean = remove_exterior_background(raw_images["idle"], args.bg_mode, effective_tol)
+        idle_canvas, ref_scale = normalize_to_canvas(idle_clean)
+        auto_repairs.append("auto_bumped_tolerance_to_54")
 
     saved_frames: Dict[str, Image.Image] = {"idle": idle_canvas}
     idle_canvas.save(out_dir / "idle.webp", "WEBP", quality=92, method=6)
@@ -803,12 +896,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     for key in ("blink", "shy", "happy", "cross"):
         if key not in raw_images:
             continue
-        cleaned = remove_exterior_background(raw_images[key], args.bg_mode, args.tolerance)
+        cleaned = remove_exterior_background(raw_images[key], args.bg_mode, effective_tol)
         canvas, _ = normalize_to_canvas(cleaned, ref_scale=ref_scale)
         saved_frames[key] = canvas
         canvas.save(out_dir / f"{key}.webp", "WEBP", quality=92, method=6)
 
     manifest = calibrate_manifest(idle_canvas, args)
+    diagnostics, quality_ok = evaluate_quality_gates(
+        idle_clean, idle_canvas, manifest, len(saved_frames), bool(args.skin_color)
+    )
     manifest_path = out_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -856,8 +952,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         "installedDir": str(installed_dir) if installed_dir else None,
         "kcatPath": str(kcat_path) if kcat_path else None,
         "mcpResult": mcp_result,
+        "qualityOk": quality_ok,
+        "autoRepairs": auto_repairs,
+        "diagnostics": diagnostics,
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    if args.strict and not quality_ok:
+        return 3
     return 0
 
 

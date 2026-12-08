@@ -95,12 +95,18 @@ python "<skill_dir>/scripts/pack_sprites.py" --id "<auto_id>" --name "<角色名
 python "<skill_dir>/scripts/pack_sprites.py" --id "<auto_id>" --name "<角色名>" --arm-style "<style>" --idle "<idle_path>" [--blink ...] [--shy ...] [--happy ...] [--cross ...] --out "<work_dir>/<auto_id>" --preview-sheet
 ```
 
-### 3. ⚠️ 交付前强制视觉验收（看 `preview_sheet.png`！）
-运行完后，**你必须亲自读取检查 `preview_sheet.png`** 并向用户展示关键确认点：
-1. 背景是否已透明干净，人物眼白与白色衣物是否完好无空洞；
-2. 画幅内是否干净无多余原始手臂；
-3. 红色十字（`shL`/`shR`）是否落在脖颈下方的真实肩膀两侧、蓝色十字（`eyeL`/`eyeR`）是否贴近双眼瞳孔高度（若偏位立即用 `--eye-y` / `--sh-y` 微调重跑）；
-4. **防挡键盘门禁（看橙色虚线 `KB TOP`！）**：橙色虚线 `KB TOP` 代表桌面键盘最上沿。**人物下巴、衣领与红色肩十字（`shL`/`shR`）必须明显高出 `KB TOP` 虚线**，只留胸腰下摆自然落在虚线下方（否则上桌后会陷进键盘、手臂从脸上长出来！若太贴近虚线，立即追加 `--base-char-y 360` 或更小值往上抬升重跑）。
+### 3. ⚠️ 结构化质检闭环 + 视觉验收（看 `diagnostics` 与 `preview_sheet.png`！）
+运行完后，**先检查脚本返回的 JSON `diagnostics[]` 与 `qualityOk`，再读取检查 `preview_sheet.png`**：
+- **机器可读自愈闭环（建议加 `--strict`）**：
+  - `BG_NOT_TRANSPARENT`（边缘仍有不透明背景）：脚本会先尝试自动提升容差到 `54` 自修一次（见 `autoRepairs`）；若仍报错，手动加 `--tolerance 65` 或换 `--bg-mode white/green` 重跑，再不行重生成纯白 `#FFFFFF` 底图。
+  - `SHOULDER_CLIPPING_RISK`（肩锚点偏低贴近键盘）：追加 `--base-char-y 350`（或更低至 `320`）把人物上移再重跑；若仅是 Q 版大头不想露长胳膊且用户同意，改用 `--arm-style paw_only`。
+  - `SKIN_COLOR_SUSPECT`（自动肤色偏冷，疑误采发色/帽色）：人工确认手部色块，必要时传 `--skin-color #fbd0b4` 覆盖。
+  - `TINY_SUBJECT`（主体过小）：裁切掉多余留白后重跑。
+- **视觉检查关键确认点**：
+  1. 背景是否已透明干净，人物眼白与白色衣物是否完好无空洞；
+  2. 画幅内是否干净无多余原始手臂；
+  3. 红色十字（`shL`/`shR`）是否落在脖颈下方的真实肩膀两侧、蓝色十字（`eyeL`/`eyeR`）是否贴近双眼瞳孔高度（若偏位立即用 `--eye-y` / `--sh-y` 微调重跑）；
+  4. **防挡键盘门禁（看橙色虚线 `KB TOP`！）**：橙色虚线 `KB TOP` 代表桌面键盘最上沿。**人物下巴、衣领与红色肩十字（`shL`/`shR`）必须明显高出 `KB TOP` 虚线**，只留胸腰下摆自然落在虚线下方。
 
 ---
 
@@ -118,6 +124,14 @@ python "<skill_dir>/scripts/pack_sprites.py" ... --install --activate
 - 如用户想分享自己做好的形象给别人，可直接导出 `.kcat` 包（也可在桌宠「角色外观 → 导出分享包」一键导出），别人只需在桌宠「角色外观 → 导入 .kcat」中选择该文件即可秒切上桌。
 - **如果本机已开启 MCP**（默认开启）：脚本返回 `status: "reloaded"`，桌面软件**不重启直接热切换**成新形象！
 - **如果用户手动关闭了 MCP 开关，或暂未运行桌宠**：脚本返回 `status: "installed_manual_switch"` 且文件已就绪——此时只需温柔提醒用户：**「形象包已经放到位啦！打开（或右键点击）桌宠的设置菜单，直接点选你的新形象卡片就能立刻上桌，全程不用重启也不用编译！」**
+
+---
+
+## 备选轨道 · 零生图 3D 参数猫直捏（`parametric_cat` via MCP）
+
+当用户**发来真实猫咪照片想要 3D 立体效果**，或**当前环境无法出图 / 2D 抠图反复不过 `BG_NOT_TRANSPARENT`** 时，可直接走零生图稳定路线：
+1. 调用本地 KuroCat MCP（`http://127.0.0.1:27420/mcp`）的 `get_cat_schema_guide` 读取合法毛色、花纹、耳型、尾巴、斑纹与饰品枚举；
+2. 根据猫咪照片或用户描述，调用 `upsert_custom_cat` 写入 3D 参数配置并自动切换上桌（零抠图残边、零手臂穿帮，且原生支持 3D 敲键与握鼠标）。
 
 ---
 
