@@ -2720,7 +2720,7 @@ fn read_http_body<R: BufRead>(
     Ok(buf)
 }
 
-fn sanitize_direct_agent_event(mut ev: AgentCompanionEvent) -> Option<AgentCompanionEvent> {
+pub fn sanitize_direct_agent_event(mut ev: AgentCompanionEvent) -> Option<AgentCompanionEvent> {
     let kind_norm = ev.kind.trim().to_ascii_lowercase();
     if !matches!(kind_norm.as_str(), "status" | "action" | "bubble") {
         return None;

@@ -2,6 +2,8 @@
 
 //! KuroCat for KylinOS V10 SP1 / Ubuntu 20.04 (glibc 2.31 + GTK3 + WebKitGTK-4.0).
 
+#[path = "../../src-tauri/src/bridge_watcher.rs"]
+mod bridge_watcher;
 #[allow(dead_code)]
 #[path = "../../src-tauri/src/bubble_headroom.rs"]
 pub mod bubble_headroom;

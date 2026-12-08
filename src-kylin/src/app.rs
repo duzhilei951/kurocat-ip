@@ -3422,12 +3422,24 @@ pub fn run_kylin_app() -> Result<(), String> {
     if initial_settings.mcp_enabled {
         let _ = mcp::ensure_dsh_bridge_plugin(mcp_port);
     }
+    let watcher_handle = app.clone();
+    let mcp_for_watcher = mcp_enabled_arc.clone();
     mcp::start_http_mcp_server(
         mcp_port,
         mcp_enabled_arc,
         move || reload_and_emit_all(&http_handle),
         move |ev| {
             let _ = agent_handle.emit("kuro-agent-event", &ev);
+            if let Ok(raw) = serde_json::to_string(&ev) {
+                obs::broadcast_raw("agentEvent", &raw);
+            }
+        },
+    );
+    crate::bridge_watcher::start_native_bridge_watcher(
+        mcp_for_watcher,
+        &APP_SHUTTING_DOWN,
+        move |ev| {
+            let _ = watcher_handle.emit("kuro-agent-event", &ev);
             if let Ok(raw) = serde_json::to_string(&ev) {
                 obs::broadcast_raw("agentEvent", &raw);
             }

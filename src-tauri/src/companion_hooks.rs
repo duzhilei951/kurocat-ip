@@ -1446,9 +1446,9 @@ fn build_client_status(
         ClientSchemaKind::BridgeWatcher => {
             if detected {
                 let detail = if meta.id == "cherrystudio" {
-                    "已在后台桥接中启用零 Token 日志监听".to_string()
+                    "已内置在主程序后台零 Token 监听日志".to_string()
                 } else {
-                    "已通过 T3 桥接脚本实时同步线程状态".to_string()
+                    "已内置在主程序后台实时同步 T3 线程状态（无需额外脚本）".to_string()
                 };
                 ("passive".to_string(), false, false, detail)
             } else {

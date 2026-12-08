@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod bridge_watcher;
 mod bubble_headroom;
 mod cats;
 mod companion_hooks;
@@ -9990,6 +9991,8 @@ pub fn run() {
 
             let http_handle = handle.clone();
             let agent_handle = handle.clone();
+            let watcher_handle = handle.clone();
+            let mcp_for_watcher = mcp_for_setup.clone();
             let mcp_port = if s.mcp_port == 0 { 27420 } else { s.mcp_port };
             if s.mcp_enabled {
                 let _ = mcp::ensure_dsh_bridge_plugin(mcp_port);
@@ -10002,6 +10005,16 @@ pub fn run() {
                 },
                 move |ev| {
                     let _ = agent_handle.emit("kuro-agent-event", &ev);
+                    if let Ok(raw) = serde_json::to_string(&ev) {
+                        obs::broadcast_raw("agentEvent", &raw);
+                    }
+                },
+            );
+            bridge_watcher::start_native_bridge_watcher(
+                mcp_for_watcher,
+                &APP_SHUTTING_DOWN,
+                move |ev| {
+                    let _ = watcher_handle.emit("kuro-agent-event", &ev);
                     if let Ok(raw) = serde_json::to_string(&ev) {
                         obs::broadcast_raw("agentEvent", &raw);
                     }
