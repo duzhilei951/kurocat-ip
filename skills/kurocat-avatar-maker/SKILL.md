@@ -12,26 +12,49 @@ description: |
   - 与桌宠无关的海报、PPT、长文排版或普通壁纸生图
 compatibility: Python 3.10+ (Pillow + NumPy) / Works with ANY AI Client (WorkBuddy, Cherry Studio, Claude Code, Cursor, etc.) / KuroCat-IP External Sprite Loader
 metadata:
-  version: "1.2.0"
+  version: "1.3.1"
   display_name: KuroCat 桌宠形象工坊（小白零编译全兼容版）
   display_name_en: KuroCat Avatar Maker (Universal Beginner-Friendly Edition)
 ---
 
 # KuroCat 桌宠形象工坊｜零门槛人机协同指南
 
-> **核心理念（人机协同）**：做专属桌宠有一套固定工程步骤（出无手臂白底图 → 抠底保眼白 → 统一 `448×556` → 校准肩眼袖色 → 放入 `sprites/` 热加载）。**这套机械流程 100% 交给 AI，用户只负责两件事：① 丢需求（照片 / 一句话 / 现成图）；② 看预览图点头。**
+> **核心理念（人机协同）**：做专属桌宠有一套固定工程步骤（出无手臂白底图 → 抠底保眼白 → 按技能预设归一化尺寸 `448×556` → 校准肩眼袖色 → 放入 `sprites/` 热加载）。**这套机械流程由 AI 负责执行，用户只需：① 给出需求（照片 / 一句话 / 现成图）；② 看预览图确认。**
 
 ---
 
-## Stage 0 · 上手先检环境与主动引导（AI 自动执行，不让用户猜）
+## 0. 规则优先级、事实边界与裁决铁律（最高优先级）
 
-收到任何做桌宠请求（哪怕用户只说「我想做一个自己的桌宠，但我啥都不懂」），**第一步先悄悄运行环境体检脚本**：
+当用户输入、静态清单或脚本底层逻辑与规范之间出现任何冲突时，**必须无条件遵守以下 4 条裁决规则**：
+
+1. **准入铁律优先级 > 脚本容错兜底**：
+   - Stage 1 的**「纯白 `#FFFFFF` 背景、无网格边框/分割线/文字、正面无手臂、齐胸/齐腰半身、四格头身服装一致」**为硬性准入红线。
+   - `pack_sprites.py` 源码中的 `2%` 内缩、`min>=210` 近白归类、`--tolerance` 容差参数**仅用于对「原本符合纯白底要求」的原图处理轻度 JPEG 压缩或边缘锯齿**；**绝不可**用作放行米色（如 `#F5EFE6`）/彩色背景或带网格分割线素材的依据！
+   - 若用户要求判定素材能否直接上桌，或明确要求“保留分隔线 / 保留米色（或非纯白）背景”，**必须判定不合规并明确拒绝直接上桌**（说明需去除分割线与文字、统一改回纯白 `#FFFFFF` 背景重出）；**严禁**说“分隔线可自动裁掉”“米色背景无需改动”，更**严禁**误导用户“调大 `--tolerance` 即可保留米色背景”（`--tolerance` 是抠图容差，不是保留背景的参数）。
+2. **严格区分「现场事实」vs「脚本实测」vs「技能预设规范/默认常量」**：
+   - 仅限用户输入文件或对话里**真实出现的参数/尺寸/路径/描述**，才可当作**用户现场事实**陈述；
+   - 仅限本轮**实际执行过脚本后真实返回的 JSON**，才可作为**实测结果**汇报；
+   - 以下内容均属**技能内置规范或源码默认值**——引用时必须明确标注**「技能预设规范 / 脚本默认实现值」**，**严禁在未实测或用户输入未提及时混写成用户素材特征、实测细节或本机现场事实**：
+     - 画布规范 `448×556` RGBA WebP、内部缩放上限 `1152`、2% 内缩、`calibrate_manifest` 默认范围与偏移（如 `cx±0.09`、`22%` 混白、`#eef4fb`、`drawW=250`、`baseCharY=390`）、占位预览图尺寸、`--arm-style` 风格映射、技能版本号、GitHub/`KuroCat.exe` 下载直链以及各平台默认目录模板。
+3. **安装状态以真实 `installedDir` 与 `mcpResult.status` 为准**：
+   - 文档中的各平台路径模板（如 Windows `%APPDATA%\...`、macOS `~/Library/Application Support/...`、Linux `~/.config/...`）**仅是无环境变量覆盖时的参考路径**，实际目录可能因 `XDG_CONFIG_HOME`、`--sprites-dir`、`--out` 或环境隔离而不同（例如 `/home/me/.kuro-cat-pet/sprites/...`）。
+   - **只要脚本无报错且返回了具体 `installedDir` 与 `status: "installed_manual_switch"`（或 `"reloaded"`），一律判定“形象包已成功写入磁盘”**；**严禁**仅因 `installedDir` 与示例模板不同而误判“路径不对 / 没装上 / 必须重跑”。
+4. **唯一合法返工路径（禁止橡皮擦涂白/手擦白边）**：
+   - 若原图存在**残余手臂、非纯白/米色背景、网格分隔线或四格不一致**：唯一合法路径是**调整出图提示词重新生成无手臂纯白底图**；
+   - 若原本为纯白底图但存在**边缘轻微灰白毛边**：唯一合法路径是**通过 `--tolerance`（如 `54`~`65`）或 `--bg-mode white` 重跑脚本**（或换干净纯白底图）；
+   - **严禁**建议用户“自己用橡皮擦涂成纯白重打包、不用重画整张图”或“手工擦除手臂/白边”。
+
+---
+
+## Stage 0 · 环境体检与引导（仅在需执行本机操作时运行）
+
+收到需要实际落地打包/上桌的请求时，**在具备命令执行权限的环境里可先运行环境体检脚本**（若当前仅为纯文本/静态素材规则审查且未执行脚本，**严禁假装已运行体检或替用户编造 `depsOk` / `kurocatInstalledBefore` / `mcpReachable` / 已有形象包数等结果**）：
 
 ```bash
 python "<skill_dir>/scripts/pack_sprites.py" --check-env
 ```
 
-根据返回的 JSON 结果，对号入座主动回应（**绝不丢给小白一堆命令行参数**）：
+根据脚本**真实返回的 JSON** 对号入座回应（**绝不丢给小白一堆命令行参数**）：
 
 1. **检查软件是否就位（`kurocatInstalledBefore` / `mcpReachable`）**：
    - 若用户本机尚未检测到 KuroCat：
@@ -98,13 +121,14 @@ python "<skill_dir>/scripts/pack_sprites.py" --id "<auto_id>" --name "<角色名
 ### 3. ⚠️ 结构化质检闭环 + 视觉验收（看 `diagnostics` 与 `preview_sheet.png`！）
 运行完后，**先检查脚本返回的 JSON `diagnostics[]` 与 `qualityOk`，再读取检查 `preview_sheet.png`**：
 - **机器可读自愈闭环（建议加 `--strict`）**：
-  - `BG_NOT_TRANSPARENT`（边缘仍有不透明背景）：脚本会先尝试自动提升容差到 `54` 自修一次（见 `autoRepairs`）；若仍报错，手动加 `--tolerance 65` 或换 `--bg-mode white/green` 重跑，再不行重生成纯白 `#FFFFFF` 底图。
+  - `NON_PURE_WHITE_SOURCE_BG`（角部底色偏米黄/彩色而非纯白 `#FFFFFF`）：若正在做合规审查或用户要求保留非白底，必须判定不合规并要求重新出纯白 `#FFFFFF` 底图（不得当成合规输入放行）。
+  - `BG_NOT_TRANSPARENT`（边缘仍有不透明背景）：脚本会先尝试自动提升容差到 `54` 自修一次（见 `autoRepairs`）；若仍报错，仅当原图本身确为纯白底（仅轻微压缩或灰白毛边）时可加 `--tolerance 54~65` 或 `--bg-mode white` 重跑脚本；若仍无效或原图本非纯白底，必须重新生成纯白 `#FFFFFF` 底图，**禁止建议手工橡皮擦涂白**。
   - `SHOULDER_CLIPPING_RISK`（肩锚点偏低贴近键盘）：追加 `--base-char-y 350`（或更低至 `320`）把人物上移再重跑；若仅是 Q 版大头不想露长胳膊且用户同意，改用 `--arm-style paw_only`。
   - `SKIN_COLOR_SUSPECT`（自动肤色偏冷，疑误采发色/帽色）：人工确认手部色块，必要时传 `--skin-color #fbd0b4` 覆盖。
   - `TINY_SUBJECT`（主体过小）：裁切掉多余留白后重跑。
 - **视觉检查关键确认点**：
-  1. 背景是否已透明干净，人物眼白与白色衣物是否完好无空洞；
-  2. 画幅内是否干净无多余原始手臂；
+  1. 背景是否已透明干净，人物眼白与白色衣物是否完好无空洞（纯白底灰白毛边只用 `--tolerance` / `--bg-mode` 重跑，禁手工擦白）；
+  2. 画幅内是否干净无多余原始手臂（出现残余手臂必须修改提示词重新生图，禁止建议局部橡皮擦涂抹代替重画）；
   3. 红色十字（`shL`/`shR`）是否落在脖颈下方的真实肩膀两侧、蓝色十字（`eyeL`/`eyeR`）是否贴近双眼瞳孔高度（若偏位立即用 `--eye-y` / `--sh-y` 微调重跑）；
   4. **防挡键盘门禁（看橙色虚线 `KB TOP`！）**：橙色虚线 `KB TOP` 代表桌面键盘最上沿。**人物下巴、衣领与红色肩十字（`shL`/`shR`）必须明显高出 `KB TOP` 虚线**，只留胸腰下摆自然落在虚线下方。
 
@@ -120,10 +144,11 @@ python "<skill_dir>/scripts/pack_sprites.py" ... --install --activate
 # python "<skill_dir>/scripts/pack_sprites.py" ... --install --activate --export-kcat "<work_dir>/<auto_id>.kcat"
 ```
 
-- 脚本会自动写入本机 KuroCat 目录（Windows 为 `%APPDATA%\kuro-cat-pet\sprites\<id>\`，macOS 为 `~/Library/Application Support/kuro-cat-pet/sprites/<id>/`，Linux 为 `~/.config/kuro-cat-pet/sprites/<id>/`）。
+- **默认参考路径模板**（未指定 `--sprites-dir` 且无环境变量覆盖时，仅为默认位置示例，**实际落盘位置一律以脚本返回的 `installedDir` 为准**）：Windows 默认 `%APPDATA%\kuro-cat-pet\sprites\<id>\`、macOS 默认 `~/Library/Application Support/kuro-cat-pet/sprites/<id>/`、Linux 默认 `~/.config/kuro-cat-pet/sprites/<id>/`。
 - 如用户想分享自己做好的形象给别人，可直接导出 `.kcat` 包（也可在桌宠「角色外观 → 导出分享包」一键导出），别人只需在桌宠「角色外观 → 导入 .kcat」中选择该文件即可秒切上桌。
-- **如果本机已开启 MCP**（默认开启）：脚本返回 `status: "reloaded"`，桌面软件**不重启直接热切换**成新形象！
-- **如果用户手动关闭了 MCP 开关，或暂未运行桌宠**：脚本返回 `status: "installed_manual_switch"` 且文件已就绪——此时只需温柔提醒用户：**「形象包已经放到位啦！打开（或右键点击）桌宠的设置菜单，直接点选你的新形象卡片就能立刻上桌，全程不用重启也不用编译！」**
+- **状态判定唯一标准（与路径模板无关）**：
+  - **若脚本返回 `status: "reloaded"`**：已写入 `installedDir` 并热切换生效；
+  - **若脚本返回 `status: "installed_manual_switch"`（无论 `installedDir` 路径是否与上述默认模板一致）**：**文件已确定成功写入 `installedDir`，无需重跑落盘！** 此时只需告知用户具体的 `installedDir` 路径，并引导其：**「形象包已经放入该目录就绪！当前仅因未通过 MCP 自动热切换，打开（或右键点击）桌宠的设置菜单，直接点选你的新形象卡片就能立刻上桌，全程不用重启也不用编译！」**
 
 ---
 

@@ -109,6 +109,7 @@ def detect_corner_background(arr: np.ndarray) -> Tuple[str, np.ndarray]:
     r, g, b = float(med_rgb[0]), float(med_rgb[1]), float(med_rgb[2])
     if g - max(r, b) >= 24.0 and g >= 95.0:
         return "green", med_rgb
+    # Low-level near-white threshold only handles JPEG compression drift; Stage 1 compliance still requires pure #FFFFFF.
     if min(r, g, b) >= 210.0 and (max(r, g, b) - min(r, g, b)) <= 34.0:
         return "white", med_rgb
     return "uniform", med_rgb
@@ -289,7 +290,8 @@ def split_grid_sheet(sheet_path: Path, grid_spec: str, order: List[str]) -> Dict
                 continue
             if key not in EXPR_KEYS:
                 raise ValueError(f"Unknown expression key '{key}' in --grid-order. Allowed: {EXPR_KEYS}")
-            # Inset 2% from outer edges to trim accidental divider hairlines
+            # Inset 2% only as low-level fallback against accidental hairline bleeding;
+            # visible grid dividers still violate Stage 1 compliance and must be regenerated.
             pad_x = cell_w * 0.02
             pad_y = cell_h * 0.02
             x0 = int(round(c * cell_w + pad_x))
@@ -557,9 +559,22 @@ def evaluate_quality_gates(
     manifest: dict,
     frame_count: int,
     skin_overridden: bool,
+    raw_idle: Optional[Image.Image] = None,
 ) -> Tuple[List[dict], bool]:
     """Run deterministic quality checks and return structured machine-readable diagnostics."""
     diags: List[dict] = []
+    if raw_idle is not None:
+        raw_arr = np.array(raw_idle.convert("RGBA"), dtype=np.uint8)
+        raw_mode, raw_med = detect_corner_background(raw_arr)
+        raw_min = float(np.min(raw_med))
+        raw_chroma = float(np.max(raw_med) - np.min(raw_med))
+        if raw_mode == "uniform" or (raw_mode == "white" and (raw_min < 242.0 or raw_chroma > 16.0)):
+            diags.append({
+                "code": "NON_PURE_WHITE_SOURCE_BG",
+                "severity": "warn",
+                "metric": [int(round(v)) for v in raw_med],
+                "hint": "Source corners are off-white/beige/tinted rather than pure #FFFFFF; per Stage 1 compliance redline, non-white backdrops must not be passed off as compliant pure-white input.",
+            })
     clean_alpha = np.array(idle_clean.convert("RGBA"), dtype=np.uint8)[:, :, 3]
     ch, cw = clean_alpha.shape
     pad = max(2, min(8, ch // 40, cw // 40))
@@ -903,7 +918,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     manifest = calibrate_manifest(idle_canvas, args)
     diagnostics, quality_ok = evaluate_quality_gates(
-        idle_clean, idle_canvas, manifest, len(saved_frames), bool(args.skin_color)
+        idle_clean, idle_canvas, manifest, len(saved_frames), bool(args.skin_color), raw_idle=raw_images["idle"]
     )
     manifest_path = out_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")

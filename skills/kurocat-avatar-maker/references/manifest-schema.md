@@ -1,6 +1,8 @@
 # KuroCat 外部精灵包 `manifest.json` 完整规范
 
-每个外部 2D 形象包存放在 KuroCat 数据目录的 `sprites/<id>/` 下：
+> **说明**：下表中的默认值与路径示例仅代表渲染器与打包脚本的**内置默认实现参数**，不得在未读取对应文件或未运行脚本的情况下当作任意用户输入素材的实测结果。
+
+每个外部 2D 形象包存放在 KuroCat 数据目录的 `sprites/<id>/` 下（默认未指定自定义目录或环境变量时的参考路径）：
 - Windows: `%APPDATA%\kuro-cat-pet\sprites\<id>\`
 - macOS: `~/Library/Application Support/kuro-cat-pet/sprites/<id>/`
 - Linux: `~/.config/kuro-cat-pet/sprites/<id>/`
