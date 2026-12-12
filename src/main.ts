@@ -1666,6 +1666,7 @@ function activateRenderEngine(): void {
         engine3d?.stopTreatMode();
         suppressTreatEndSync = false;
       }
+      engine3d?.setThinkingMode(false);
       engine3d?.stop();
       canvas3d.classList.remove('webgl-probe-init');
       canvas3d.classList.add('hidden');
@@ -1676,6 +1677,7 @@ function activateRenderEngine(): void {
     if (engine) {
       syncEngine2DState();
       engine.start();
+      agentCompanion.syncExternalActivityState();
       scheduleAgentBubbleLayout();
       if (treatModeActive) {
         suppressTreatEndSync = true;
@@ -1699,6 +1701,7 @@ function activateRenderEngine(): void {
         canvas.classList.remove('hidden');
         syncEngine2DState();
         loaded.start();
+        agentCompanion.syncExternalActivityState();
         scheduleAgentBubbleLayout();
         if (treatModeActive) {
           suppressTreatEndSync = true;
@@ -1741,6 +1744,7 @@ function activateRenderEngine(): void {
           engine.stopTreatMode();
           suppressTreatEndSync = false;
         }
+        engine.setThinkingMode(false);
         engine.stop();
         engine.releaseCachedResources();
         canvas.width = 1;
@@ -1753,6 +1757,7 @@ function activateRenderEngine(): void {
         engine3d.start();
       }
       active3d = true;
+      agentCompanion.syncExternalActivityState();
       scheduleAgentBubbleLayout();
       if (treatModeActive) {
         suppressTreatEndSync = true;

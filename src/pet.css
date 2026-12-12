@@ -613,6 +613,39 @@ html.win7-ulw-mode .treat-hud-pill {
   white-space: nowrap;
 }
 
+.agent-bubble[data-has-meta='1'] {
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border-radius: 14px;
+  padding: 5px 11px;
+}
+
+.agent-bubble-stack[data-peek='left'] .agent-bubble[data-has-meta='1'] {
+  align-items: flex-start;
+}
+
+.agent-bubble-stack[data-peek='right'] .agent-bubble[data-has-meta='1'] {
+  align-items: flex-end;
+}
+
+.agent-bubble-meta {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  opacity: 0.84;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-bubble-meta.hidden {
+  display: none;
+}
+
 /* Issue #150 (Plan A): desktop windows narrower than 280px auto-expand a temporary transparent
    horizontal + vertical bubble apron so AI task pills keep full crisp 11.5px typography and wrap
    cleanly to 2-3 lines without shrinking to unreadable tiny text or shifting the cat. */

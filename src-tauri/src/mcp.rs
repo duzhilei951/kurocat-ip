@@ -196,7 +196,7 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Real-time AI Coding Companion / pet interaction payload broadcast to both the desktop
 /// pet window (`kuro-agent-event`) and the OBS Browser Source SSE stream (`agentEvent`).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCompanionEvent {
     /// "status" | "action" | "bubble"
@@ -204,7 +204,7 @@ pub struct AgentCompanionEvent {
     /// "working" | "thinking" | "waiting" | "done" | "error" | "idle"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// "happy" | "pet" | "angry" | "curious" | "sleep" | "wake" | "tail_pat"
+    /// "happy" | "pet" | "angry" | "boop" | "chin" | "dizzy" | "curious" | "think" | "sleep" | "wake" | "tail_pat"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,6 +224,207 @@ pub struct AgentCompanionEvent {
     pub ttl_ms: Option<u64>,
     #[serde(default)]
     pub ts: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
+}
+
+const MAX_AGENT_USAGE_COST: f64 = 1_000_000.0;
+const MAX_AGENT_USAGE_TOKENS: u64 = 1_000_000_000;
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct ExtractedUsage {
+    cost: Option<f64>,
+    currency: Option<String>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
+}
+
+fn sanitize_usage_fields(ev: &mut AgentCompanionEvent) {
+    ev.cost = ev.cost.and_then(|c| {
+        if !c.is_finite() || c < 0.0 {
+            None
+        } else if c == 0.0 {
+            Some(0.0)
+        } else {
+            Some(c.clamp(0.0, MAX_AGENT_USAGE_COST))
+        }
+    });
+    ev.currency = ev
+        .currency
+        .as_deref()
+        .and_then(|s| clean_short_text(s, 8))
+        .map(|s| s.to_ascii_uppercase());
+    ev.input_tokens = ev.input_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+    ev.output_tokens = ev.output_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+    ev.cache_read_tokens = ev.cache_read_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+    ev.cache_write_tokens = ev.cache_write_tokens.map(|v| v.min(MAX_AGENT_USAGE_TOKENS));
+}
+
+fn read_usage_f64(val: &Value) -> Option<f64> {
+    val.as_f64()
+        .or_else(|| val.get("total").and_then(|v| v.as_f64()))
+}
+
+fn read_usage_u64(val: &Value) -> Option<u64> {
+    if let Some(u) = val.as_u64() {
+        return Some(u);
+    }
+    if let Some(f) = val.as_f64() {
+        if f.is_finite() && f >= 0.0 {
+            return Some(f.min(MAX_AGENT_USAGE_TOKENS as f64).round() as u64);
+        }
+    }
+    None
+}
+
+fn extract_usage_from_raw(raw: &Value) -> ExtractedUsage {
+    let mut out = ExtractedUsage::default();
+    let mut cost_is_usd = false;
+
+    let containers: [Option<&Value>; 6] = [
+        Some(raw),
+        raw.get("usage"),
+        raw.get("data").and_then(|d| d.get("usage")),
+        raw.get("metrics"),
+        raw.get("data").and_then(|d| d.get("metrics")),
+        raw.get("data"),
+    ];
+
+    for container in containers.into_iter().flatten() {
+        let Some(obj) = container.as_object() else {
+            continue;
+        };
+
+        if out.cost.is_none() {
+            for key in ["cost", "totalCost", "total_cost"] {
+                if let Some(v) = obj.get(key) {
+                    if let Some(c) = read_usage_f64(v) {
+                        out.cost = Some(c);
+                        if out.currency.is_none() {
+                            if let Some(cur) = v.get("currency").and_then(|c| c.as_str()) {
+                                if !cur.trim().is_empty() {
+                                    out.currency = Some(cur.to_string());
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if out.cost.is_none() {
+            for key in ["total_cost_usd", "totalCostUsd", "cost_usd", "costUsd"] {
+                if let Some(v) = obj.get(key) {
+                    if let Some(c) = read_usage_f64(v) {
+                        out.cost = Some(c);
+                        cost_is_usd = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if out.currency.is_none() {
+            for key in ["currency", "costCurrency", "cost_currency"] {
+                if let Some(cur) = obj.get(key).and_then(|v| v.as_str()) {
+                    if !cur.trim().is_empty() {
+                        out.currency = Some(cur.to_string());
+                        break;
+                    }
+                }
+            }
+        }
+
+        if out.input_tokens.is_none() {
+            for key in ["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.input_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+
+        if out.output_tokens.is_none() {
+            for key in ["outputTokens", "output_tokens", "completionTokens", "completion_tokens"] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.output_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+
+        if out.cache_read_tokens.is_none() {
+            for key in [
+                "cacheReadTokens",
+                "cache_read_tokens",
+                "cache_read_input_tokens",
+                "cacheReadInputTokens",
+                "cachedInputTokens",
+                "cached_input_tokens",
+                "prompt_cache_hit_tokens",
+            ] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.cache_read_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+
+        if out.cache_write_tokens.is_none() {
+            for key in [
+                "cacheWriteTokens",
+                "cache_write_tokens",
+                "cache_creation_input_tokens",
+                "cacheCreationInputTokens",
+            ] {
+                if let Some(u) = obj.get(key).and_then(read_usage_u64) {
+                    out.cache_write_tokens = Some(u);
+                    break;
+                }
+            }
+        }
+    }
+
+    if out.currency.is_none() && cost_is_usd && out.cost.is_some_and(|c| c.is_finite() && c >= 0.0)
+    {
+        out.currency = Some("USD".to_string());
+    }
+    out
+}
+
+fn attach_usage_from_raw(ev: &mut AgentCompanionEvent, raw: &Value) {
+    let extracted = extract_usage_from_raw(raw);
+    if ev.cost.is_none() {
+        ev.cost = extracted.cost;
+    }
+    if ev.currency.is_none() {
+        ev.currency = extracted.currency;
+    }
+    if ev.input_tokens.is_none() {
+        ev.input_tokens = extracted.input_tokens;
+    }
+    if ev.output_tokens.is_none() {
+        ev.output_tokens = extracted.output_tokens;
+    }
+    if ev.cache_read_tokens.is_none() {
+        ev.cache_read_tokens = extracted.cache_read_tokens;
+    }
+    if ev.cache_write_tokens.is_none() {
+        ev.cache_write_tokens = extracted.cache_write_tokens;
+    }
+    sanitize_usage_fields(ev);
 }
 
 fn now_epoch_ms() -> u64 {
@@ -278,6 +479,7 @@ fn normalize_action(raw: &str) -> Option<&'static str> {
         "chin" | "heart" | "hearts" => Some("chin"),
         "dizzy" | "spin" => Some("dizzy"),
         "curious" | "alert" | "look" => Some("curious"),
+        "think" | "thinking" => Some("think"),
         "sleep" | "nap" | "zzz" => Some("sleep"),
         "wake" | "wakeup" => Some("wake"),
         "tail_pat" | "tail" | "slap" => Some("tail_pat"),
@@ -451,7 +653,27 @@ pub fn parse_hook_payload(
     parse_hook_payload_with_session(raw, source_hint, None, event_hint, text_hint)
 }
 
+/// Clients whose KuroCat hook templates intentionally omit `PreToolUse` (fail-closed host guard),
+/// so `PostToolUse` / `AfterTool` acts as their primary active-work signal instead of post-tool reasoning.
+fn source_omits_pre_tool_use(source: &str) -> bool {
+    let lower = source.trim().to_ascii_lowercase();
+    lower.contains("cursor") || lower.contains("antigravity") || lower.contains("copilot")
+}
+
 pub fn parse_hook_payload_with_session(
+    raw: &Value,
+    source_hint: Option<&str>,
+    session_hint: Option<&str>,
+    event_hint: Option<&str>,
+    text_hint: Option<&str>,
+) -> Option<AgentCompanionEvent> {
+    let mut ev =
+        parse_hook_payload_inner(raw, source_hint, session_hint, event_hint, text_hint)?;
+    attach_usage_from_raw(&mut ev, raw);
+    Some(ev)
+}
+
+fn parse_hook_payload_inner(
     raw: &Value,
     source_hint: Option<&str>,
     session_hint: Option<&str>,
@@ -490,6 +712,7 @@ pub fn parse_hook_payload_with_session(
                 sound: explicit_sound,
                 ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                 ts,
+                ..Default::default()
             });
         }
     }
@@ -525,6 +748,7 @@ pub fn parse_hook_payload_with_session(
                 sound: Some(explicit_sound.unwrap_or(default_sound)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(default_ttl)),
                 ts,
+                ..Default::default()
             });
         }
     }
@@ -545,6 +769,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(6_500)),
                     ts,
+                    ..Default::default()
                 });
             }
             "approval-requested" | "approval-required" => {
@@ -560,6 +785,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             "turn-aborted" | "agent-turn-aborted" | "interrupt" => {
@@ -575,6 +801,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(false),
                     ttl_ms: Some(1_000),
                     ts,
+                    ..Default::default()
                 });
             }
             _ => {}
@@ -609,6 +836,7 @@ pub fn parse_hook_payload_with_session(
                 sound: Some(explicit_sound.unwrap_or(false)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                 ts,
+                ..Default::default()
             });
         }
         return None;
@@ -661,6 +889,7 @@ pub fn parse_hook_payload_with_session(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(3_200)),
             ts,
+            ..Default::default()
         }),
         "sessionend" | "session_end" | "interrupt" | "turn_aborted" | "turnaborted" => {
             Some(AgentCompanionEvent {
@@ -675,6 +904,7 @@ pub fn parse_hook_payload_with_session(
                 sound: Some(false),
                 ttl_ms: Some(1_000),
                 ts,
+                ..Default::default()
             })
         }
         "turn/start" | "step/start" => Some(AgentCompanionEvent {
@@ -689,26 +919,27 @@ pub fn parse_hook_payload_with_session(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
         "preinvocation"
         | "userpromptsubmit"
+        | "userpromptsubmitted"
         | "beforesubmitprompt"
         | "pre_user_prompt"
-        | "beforeagent" => {
-            Some(AgentCompanionEvent {
-                kind: "status".to_string(),
-                status: Some("working".to_string()),
-                action: None,
-                source: Some(source),
-                session,
-                text: override_text.or_else(|| Some("思考写代码中…".to_string())),
-                tool: None,
-                auto_type: Some(explicit_auto_type.unwrap_or(true)),
-                sound: Some(false),
-                ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
-                ts,
-            })
-        }
+        | "beforeagent" => Some(AgentCompanionEvent {
+            kind: "status".to_string(),
+            status: Some("thinking".to_string()),
+            action: None,
+            source: Some(source),
+            session,
+            text: override_text.or_else(|| Some("思考中…".to_string())),
+            tool: None,
+            auto_type: Some(explicit_auto_type.unwrap_or(false)),
+            sound: Some(false),
+            ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+            ts,
+            ..Default::default()
+        }),
         "pre_write_code" | "post_write_code" => Some(AgentCompanionEvent {
             kind: "status".to_string(),
             status: Some("working".to_string()),
@@ -721,6 +952,7 @@ pub fn parse_hook_payload_with_session(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
         "pre_run_command" | "post_run_command" => Some(AgentCompanionEvent {
             kind: "status".to_string(),
@@ -734,6 +966,7 @@ pub fn parse_hook_payload_with_session(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
         "pre_read_code" | "post_read_code" => Some(AgentCompanionEvent {
             kind: "status".to_string(),
@@ -747,10 +980,9 @@ pub fn parse_hook_payload_with_session(
             sound: Some(false),
             ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
             ts,
+            ..Default::default()
         }),
-        "pretooluse" | "posttooluse" | "postinvocation" | "beforeshellexecution"
-        | "afterfileedit" | "subagentstart" | "tool/call" | "pre_mcp_tool_use"
-        | "post_mcp_tool_use" | "beforetool" | "aftertool" => {
+        "posttooluse" | "aftertool" => {
             if !err_str.is_empty() {
                 return Some(AgentCompanionEvent {
                     kind: "status".to_string(),
@@ -764,6 +996,23 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(8_000)),
                     ts,
+                    ..Default::default()
+                });
+            }
+            if !source_omits_pre_tool_use(&source) {
+                return Some(AgentCompanionEvent {
+                    kind: "status".to_string(),
+                    status: Some("thinking".to_string()),
+                    action: None,
+                    source: Some(source),
+                    session,
+                    text: override_text.or_else(|| Some("整理结果中…".to_string())),
+                    tool: clean_short_text(tool_name, 36),
+                    auto_type: Some(explicit_auto_type.unwrap_or(false)),
+                    sound: Some(false),
+                    ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+                    ts,
+                    ..Default::default()
                 });
             }
             if is_user_question_tool(tool_name) {
@@ -779,6 +1028,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             let (label, auto_type) = label_for_tool(tool_name);
@@ -794,6 +1044,58 @@ pub fn parse_hook_payload_with_session(
                 sound: Some(false),
                 ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                 ts,
+                ..Default::default()
+            })
+        }
+        "pretooluse" | "postinvocation" | "beforeshellexecution" | "afterfileedit"
+        | "subagentstart" | "tool/call" | "pre_mcp_tool_use" | "post_mcp_tool_use"
+        | "beforetool" => {
+            if !err_str.is_empty() {
+                return Some(AgentCompanionEvent {
+                    kind: "status".to_string(),
+                    status: Some("error".to_string()),
+                    action: None,
+                    source: Some(source),
+                    session,
+                    text: override_text.or_else(|| Some("工具执行出错".to_string())),
+                    tool: clean_short_text(tool_name, 36),
+                    auto_type: Some(false),
+                    sound: Some(explicit_sound.unwrap_or(true)),
+                    ttl_ms: Some(explicit_ttl.unwrap_or(8_000)),
+                    ts,
+                    ..Default::default()
+                });
+            }
+            if is_user_question_tool(tool_name) {
+                return Some(AgentCompanionEvent {
+                    kind: "status".to_string(),
+                    status: Some("waiting".to_string()),
+                    action: None,
+                    source: Some(source),
+                    session,
+                    text: override_text.or_else(|| Some("等你确认操作".to_string())),
+                    tool: clean_short_text(tool_name, 36),
+                    auto_type: Some(false),
+                    sound: Some(explicit_sound.unwrap_or(true)),
+                    ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+                    ts,
+                    ..Default::default()
+                });
+            }
+            let (label, auto_type) = label_for_tool(tool_name);
+            Some(AgentCompanionEvent {
+                kind: "status".to_string(),
+                status: Some("working".to_string()),
+                action: None,
+                source: Some(source),
+                session,
+                text: override_text.or_else(|| Some(label.to_string())),
+                tool: clean_short_text(tool_name, 36),
+                auto_type: Some(explicit_auto_type.unwrap_or(auto_type)),
+                sound: Some(false),
+                ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
+                ts,
+                ..Default::default()
             })
         }
         "tool/result" => {
@@ -810,6 +1112,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(8_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             Some(AgentCompanionEvent {
@@ -824,6 +1127,7 @@ pub fn parse_hook_payload_with_session(
                 sound: Some(false),
                 ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                 ts,
+                ..Default::default()
             })
         }
         "posttoolusefailure" | "erroroccurred" => Some(AgentCompanionEvent {
@@ -838,6 +1142,7 @@ pub fn parse_hook_payload_with_session(
             sound: Some(explicit_sound.unwrap_or(true)),
             ttl_ms: Some(explicit_ttl.unwrap_or(8_500)),
             ts,
+            ..Default::default()
         }),
         "permissionrequest" | "approval/asked" | "approval/request" => {
             // Suppress false waiting alerts when the client is running in auto-approval / bypass mode (#128)
@@ -856,6 +1161,7 @@ pub fn parse_hook_payload_with_session(
                 sound: Some(explicit_sound.unwrap_or(true)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                 ts,
+                ..Default::default()
             })
         }
         "notification" => {
@@ -886,6 +1192,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 })
             } else if ntype == "idle_prompt" {
                 Some(AgentCompanionEvent {
@@ -900,6 +1207,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(false),
                     ttl_ms: Some(1_000),
                     ts,
+                    ..Default::default()
                 })
             } else {
                 override_text.map(|txt| AgentCompanionEvent {
@@ -914,6 +1222,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(false)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(5_000)),
                     ts,
+                    ..Default::default()
                 })
             }
         }
@@ -942,6 +1251,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(false),
                     ttl_ms: Some(1_000),
                     ts,
+                    ..Default::default()
                 });
             }
             if term_reason.eq_ignore_ascii_case("blocked") {
@@ -957,6 +1267,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(180_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             if term_reason.eq_ignore_ascii_case("ERROR")
@@ -976,6 +1287,7 @@ pub fn parse_hook_payload_with_session(
                     sound: Some(explicit_sound.unwrap_or(true)),
                     ttl_ms: Some(explicit_ttl.unwrap_or(9_000)),
                     ts,
+                    ..Default::default()
                 });
             }
             Some(AgentCompanionEvent {
@@ -990,6 +1302,7 @@ pub fn parse_hook_payload_with_session(
                 sound: Some(explicit_sound.unwrap_or(true)),
                 ttl_ms: Some(explicit_ttl.unwrap_or(6_500)),
                 ts,
+                ..Default::default()
             })
         }
         _ => None,
@@ -2059,7 +2372,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "set_agent_status",
-            "description": "Drive KuroCat as an AI Coding Companion: show a floating status bubble above the pet, optionally animate the pet typing code automatically while working, and celebrate or alert when done / waiting / errored.",
+            "description": "Drive KuroCat as an AI Coding Companion: show a floating status bubble above the pet (with optional turn cost & token usage on a second line), hold a continuous chin-rest reasoning pose during 'thinking', animate active typing during 'working', and celebrate or alert when done / waiting / errored.",
             "inputSchema": {
                 "type": "object",
                 "required": ["status"],
@@ -2067,14 +2380,20 @@ fn tool_definitions() -> Value {
                     "status": {
                         "type": "string",
                         "enum": ["working", "thinking", "waiting", "done", "error", "idle"],
-                        "description": "working = pet auto-types code; thinking = curious head tilt; waiting = awaits user approval; done = happy completion alert; error = grumpy alert; idle = clear status"
+                        "description": "working = active coding/tool output with virtual keyboard typing; thinking = continuous reasoning pose (chin-rest, no auto-typing unless autoType is true); waiting = awaits user approval; done = happy completion alert; error = grumpy alert; idle = clear status"
                     },
                     "text": { "type": "string", "description": "Short status text shown in the floating pill bubble (<=72 chars), e.g. '正在修复登录 Bug…' or '构建通过！'" },
                     "source": { "type": "string", "description": "Optional agent badge name, e.g. '豆包工作版', 'WorkBuddy', 'DeepSeek', 'Codex', '千问', 'Antigravity', 'Claude'" },
                     "session": { "type": "string", "description": "Optional session key for multi-session stacked bubbles (e.g. 'worker-1', project name, or session ID)." },
-                    "autoType": { "type": "boolean", "description": "Whether the pet should virtually type on its keyboard (defaults to true for 'working')." },
+                    "autoType": { "type": "boolean", "description": "Whether the pet should virtually type on its keyboard (defaults to true for 'working', false for 'thinking')." },
                     "sound": { "type": "boolean", "description": "Play a gentle chime if sound is enabled (defaults to true for done/waiting/error)." },
-                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Auto-clear timeout in milliseconds." }
+                    "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Auto-clear timeout in milliseconds." },
+                    "cost": { "type": "number", "minimum": 0, "maximum": 1000000, "description": "Optional turn/session monetary cost displayed on the bubble's second line." },
+                    "currency": { "type": "string", "maxLength": 8, "description": "Optional currency code (e.g. 'CNY', 'USD', 'EUR', 'GBP', 'JPY'; defaults to '¥')." },
+                    "inputTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional non-cached input token count." },
+                    "outputTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional output token count." },
+                    "cacheReadTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional cache-hit input token count." },
+                    "cacheWriteTokens": { "type": "integer", "minimum": 0, "maximum": 1000000000, "description": "Optional cache-creation token count." }
                 }
             }
         },
@@ -2087,7 +2406,7 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["happy", "pet", "angry", "boop", "chin", "dizzy", "curious", "sleep", "wake", "tail_pat"],
+                        "enum": ["happy", "pet", "angry", "boop", "chin", "dizzy", "curious", "think", "sleep", "wake", "tail_pat"],
                         "description": "Expression or animation to play immediately."
                     },
                     "text": { "type": "string", "description": "Optional floating bubble message to show with the action." },
@@ -2479,7 +2798,7 @@ fn execute_tool(
                 Some("MCP")
             };
             let Some(ev) = parse_hook_payload(args, default_src, None, None) else {
-                return err_text("Invalid 'action'. Expected one of: happy, pet, angry, boop, chin, dizzy, curious, sleep, wake, tail_pat.");
+                return err_text("Invalid 'action'. Expected one of: happy, pet, angry, boop, chin, dizzy, curious, think, sleep, wake, tail_pat.");
             };
             on_agent_event(ev.clone());
             ok_text(json!({
@@ -2733,6 +3052,7 @@ pub fn sanitize_direct_agent_event(mut ev: AgentCompanionEvent) -> Option<AgentC
     ev.text = ev.text.as_deref().and_then(|s| clean_short_text(s, 72));
     ev.tool = ev.tool.as_deref().and_then(|s| clean_short_text(s, 36));
     ev.ttl_ms = ev.ttl_ms.map(|v| v.clamp(1_000, 300_000));
+    sanitize_usage_fields(&mut ev);
     if ev.ts == 0 {
         ev.ts = now_epoch_ms();
     }
@@ -2952,6 +3272,7 @@ fn handle_http_conn(
                 if ev.session.is_none() {
                     ev.session = session_q.clone();
                 }
+                attach_usage_from_raw(&mut ev, &parsed);
                 sanitize_direct_agent_event(ev).map(|clean| {
                     on_agent_event(clean.clone());
                     clean
@@ -3252,8 +3573,9 @@ mod tests {
         });
         let ev = parse_hook_payload(&pre_inv, None, None, None).unwrap();
         assert_eq!(ev.source.as_deref(), Some("Antigravity"));
-        assert_eq!(ev.status.as_deref(), Some("working"));
-        assert_eq!(ev.auto_type, Some(true));
+        assert_eq!(ev.status.as_deref(), Some("thinking"));
+        assert_eq!(ev.text.as_deref(), Some("思考中…"));
+        assert_eq!(ev.auto_type, Some(false));
 
         let post_edit = json!({
             "hookEventName": "PostToolUse",
@@ -3428,7 +3750,8 @@ mod tests {
         });
         let ev_gem_before = parse_hook_payload(&gem_before, Some("Gemini"), None, None).unwrap();
         assert_eq!(ev_gem_before.source.as_deref(), Some("Gemini"));
-        assert_eq!(ev_gem_before.status.as_deref(), Some("working"));
+        assert_eq!(ev_gem_before.status.as_deref(), Some("thinking"));
+        assert_eq!(ev_gem_before.auto_type, Some(false));
 
         let gem_tool = json!({
             "hook_event_name": "BeforeTool",
@@ -3438,6 +3761,17 @@ mod tests {
         let ev_gem_tool = parse_hook_payload(&gem_tool, Some("Gemini"), None, None).unwrap();
         assert_eq!(ev_gem_tool.status.as_deref(), Some("working"));
         assert_eq!(ev_gem_tool.text.as_deref(), Some("写代码中…"));
+        assert_eq!(ev_gem_tool.auto_type, Some(true));
+
+        let gem_after_tool = json!({
+            "hook_event_name": "AfterTool",
+            "tool_name": "write_file",
+            "session_id": "gem-1"
+        });
+        let ev_gem_after_tool = parse_hook_payload(&gem_after_tool, Some("Gemini"), None, None).unwrap();
+        assert_eq!(ev_gem_after_tool.status.as_deref(), Some("thinking"));
+        assert_eq!(ev_gem_after_tool.text.as_deref(), Some("整理结果中…"));
+        assert_eq!(ev_gem_after_tool.auto_type, Some(false));
 
         let gem_after = json!({
             "hook_event_name": "AfterAgent",
@@ -3560,5 +3894,133 @@ mod tests {
                 .expect("valid JSON output");
         let cats = payload["cats"].as_array().expect("cats array");
         assert!(!cats.iter().any(|c| c["id"] == "shiba-inu" || c["id"] == "golden-retriever"));
+    }
+
+    #[test]
+    fn usage_fields_parse_sanitize_and_expose_in_schema() {
+        let ev_camel = parse_hook_payload(
+            &json!({
+                "status": "done",
+                "source": "DeepSeek",
+                "cost": 0.0012,
+                "currency": "cny",
+                "inputTokens": 10_000,
+                "outputTokens": 800,
+                "cacheReadTokens": 50_000,
+                "cacheWriteTokens": 10_000
+            }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_camel.cost, Some(0.0012));
+        assert_eq!(ev_camel.currency.as_deref(), Some("CNY"));
+        assert_eq!(ev_camel.input_tokens, Some(10_000));
+        assert_eq!(ev_camel.output_tokens, Some(800));
+        assert_eq!(ev_camel.cache_read_tokens, Some(50_000));
+        assert_eq!(ev_camel.cache_write_tokens, Some(10_000));
+
+        let ev_nested = parse_hook_payload(
+            &json!({
+                "hook_event_name": "Stop",
+                "total_cost_usd": 0.045,
+                "usage": {
+                    "input_tokens": 1200,
+                    "output_tokens": 340,
+                    "cache_read_input_tokens": 8000,
+                    "cache_creation_input_tokens": 600
+                }
+            }),
+            Some("Claude"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ev_nested.status.as_deref(), Some("done"));
+        assert_eq!(ev_nested.cost, Some(0.045));
+        assert_eq!(ev_nested.currency.as_deref(), Some("USD"));
+        assert_eq!(ev_nested.input_tokens, Some(1200));
+        assert_eq!(ev_nested.output_tokens, Some(340));
+        assert_eq!(ev_nested.cache_read_tokens, Some(8000));
+        assert_eq!(ev_nested.cache_write_tokens, Some(600));
+
+        let clean_nan = sanitize_direct_agent_event(AgentCompanionEvent {
+            kind: "status".to_string(),
+            status: Some("done".to_string()),
+            cost: Some(f64::NAN),
+            currency: Some("  usd  ".to_string()),
+            input_tokens: Some(9_999_999_999),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(clean_nan.cost, None);
+        assert_eq!(clean_nan.currency.as_deref(), Some("USD"));
+        assert_eq!(clean_nan.input_tokens, Some(1_000_000_000));
+
+        let tools = tool_definitions();
+        let set_status = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "set_agent_status")
+            .unwrap();
+        let props = set_status["inputSchema"]["properties"].as_object().unwrap();
+        for key in [
+            "cost",
+            "currency",
+            "inputTokens",
+            "outputTokens",
+            "cacheReadTokens",
+            "cacheWriteTokens",
+        ] {
+            assert!(props.contains_key(key), "set_agent_status schema missing {key}");
+        }
+    }
+
+    #[test]
+    fn thinking_lifecycle_split_and_think_action() {
+        for (key, ev_name, source) in [
+            ("hook_event_name", "UserPromptSubmit", Some("Claude")),
+            ("hookEventName", "PreInvocation", Some("Antigravity")),
+            ("hook_event_name", "BeforeSubmitPrompt", Some("Cursor")),
+            ("agent_action_name", "pre_user_prompt", Some("Windsurf")),
+            ("hook_event_name", "BeforeAgent", Some("Gemini")),
+        ] {
+            let mut map = serde_json::Map::new();
+            map.insert(key.to_string(), json!(ev_name));
+            let ev = parse_hook_payload(&Value::Object(map), source, None, None).unwrap();
+            assert_eq!(ev.status.as_deref(), Some("thinking"), "{ev_name} must map to thinking");
+            assert_eq!(ev.text.as_deref(), Some("思考中…"), "{ev_name} default text");
+            assert_eq!(ev.auto_type, Some(false), "{ev_name} must not auto-type by default");
+        }
+
+        for client in ["Claude", "Codex", "WorkBuddy", "千问", "Gemini", "DeepSeek"] {
+            let ev = parse_hook_payload(
+                &json!({ "hook_event_name": "PostToolUse", "tool_name": "Edit", "error": "" }),
+                Some(client),
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(ev.status.as_deref(), Some("thinking"));
+            assert_eq!(ev.text.as_deref(), Some("整理结果中…"));
+            assert_eq!(ev.auto_type, Some(false));
+        }
+
+        for client in ["Cursor", "Antigravity", "Copilot"] {
+            let ev = parse_hook_payload(
+                &json!({ "hook_event_name": "PostToolUse", "tool_name": "edit_file", "error": "" }),
+                Some(client),
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(ev.status.as_deref(), Some("working"));
+            assert_eq!(ev.auto_type, Some(true));
+        }
+
+        assert_eq!(normalize_action("think"), Some("think"));
+        assert_eq!(normalize_action("thinking"), Some("think"));
     }
 }

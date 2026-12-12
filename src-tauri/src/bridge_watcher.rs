@@ -298,6 +298,7 @@ struct TrackedState {
 #[derive(Default)]
 struct CherryCtx {
     active: bool,
+    active_agent_session: bool,
     last_model: String,
     last_activity_at: u64,
     file_path: Option<PathBuf>,
@@ -736,6 +737,20 @@ fn latest_cherry_log(dir: &Path) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
+fn extract_cherry_model(obj: &Value) -> Option<String> {
+    obj.get("modelId")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            obj.get("data")
+                .and_then(|d| d.get(0))
+                .and_then(|x| x.get("model"))
+                .and_then(|v| v.as_str())
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(24).collect())
+}
+
 fn apply_cherry_log_line(
     line: &str,
     now: u64,
@@ -756,6 +771,15 @@ fn apply_cherry_log_line(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let chat_id = obj.get("chatId").and_then(|v| v.as_str()).unwrap_or("");
+    let topic_id = obj.get("topicId").and_then(|v| v.as_str()).unwrap_or("");
+    let has_agent_session = obj
+        .get("agentSessionId")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty())
+        || chat_id.starts_with("agent-session:")
+        || topic_id.starts_with("agent-session:");
+    let is_gateway_chat = chat_id.starts_with("gateway-") || topic_id.starts_with("gateway-");
     let key = "cherry:studio".to_string();
 
     let is_external_gateway = module_name == "AiService"
@@ -776,7 +800,17 @@ fn apply_cherry_log_line(
         return false;
     }
 
-    let is_stream_start = !msg.to_ascii_lowercase().contains("completed")
+    // Cherry Studio v2.2.x (incl. v2.2.8):
+    // - Own agent sessions emit `AiService | streamText started` (`chatId: "agent-session:..."`)
+    //   and `GatewayRequest | Starting streaming message` (`agentSessionId: "..."`, `modelId`).
+    // - Own normal assistant chats emit `AiService | streamText started` with non-gateway `chatId`.
+    // - External API gateway traffic (e.g. T3 Code routed via :23333) emits `Starting streaming message`
+    //   without `agentSessionId` and `streamText started` with `chatId: "gateway-..."` — ignore to avoid duplicate bubbles.
+    let is_v2_stream_start = (msg == "Starting streaming message" && has_agent_session)
+        || (msg == "streamText started" && (has_agent_session || !is_gateway_chat));
+
+    let msg_lower = msg.to_ascii_lowercase();
+    let is_legacy_stream_start = !msg_lower.contains("completed")
         && ((module_name == "AiService"
             && (msg.starts_with("fetchChatCompletion") || msg == "Start processing message"))
             || ((module_name == "ProxyStreamService"
@@ -784,19 +818,17 @@ fn apply_cherry_log_line(
                 || module_name == "ApiGateway")
                 && (msg.contains("Stream")
                     || msg.contains("chat/completions")
-                    || msg.contains("API request started"))));
+                    || msg.contains("API request started"))
+                && !is_gateway_chat));
 
-    if is_stream_start {
-        if let Some(m) = obj
-            .get("data")
-            .and_then(|d| d.get(0))
-            .and_then(|x| x.get("model"))
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-        {
-            ctx.last_model = m.trim().chars().take(24).collect();
+    if is_v2_stream_start || is_legacy_stream_start {
+        if let Some(m) = extract_cherry_model(&obj) {
+            ctx.last_model = m;
         }
         ctx.active = true;
+        if has_agent_session {
+            ctx.active_agent_session = true;
+        }
         ctx.last_activity_at = now;
         let title = if ctx.last_model.is_empty() {
             "Cherry Studio 对话中".to_string()
@@ -820,16 +852,13 @@ fn apply_cherry_log_line(
         return true;
     }
 
-    let log_path = obj.get("path").and_then(|v| v.as_str()).unwrap_or("");
-    let is_aux = log_path.to_ascii_lowercase().contains("/count_tokens");
-    let status_code = obj.get("statusCode").and_then(|v| v.as_u64()).unwrap_or(0);
-
-    let is_stream_done = ((module_name == "ProxyStreamService" || module_name == "AiService")
-        && msg.to_ascii_lowercase().contains("streaming completed"))
-        || (msg == "API request completed" && status_code > 0 && status_code < 400 && !is_aux);
-
-    if is_stream_done && ctx.active {
+    // Immediate exit on user-aborted stream (instead of waiting CHERRY_STALE_MS)
+    if msg == "Aborting stream" && ctx.active {
+        if ctx.active_agent_session && is_gateway_chat && !has_agent_session {
+            return false;
+        }
         ctx.active = false;
+        ctx.active_agent_session = false;
         ctx.last_activity_at = now;
         states.insert(
             key,
@@ -848,16 +877,64 @@ fn apply_cherry_log_line(
         return true;
     }
 
-    let is_http_err = msg == "API request completed" && status_code >= 400 && !is_aux && ctx.active;
-    let is_stream_err = level == "error"
+    let log_path = obj.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    let is_aux = log_path.to_ascii_lowercase().contains("/count_tokens");
+    let status_code = obj.get("statusCode").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    let is_v2_message_done = msg == "Message completed"
+        && (!ctx.active_agent_session || has_agent_session);
+    let is_v2_persisted = module_name == "PersistenceListener"
+        && msg == "Assistant message persisted"
+        && (!ctx.active_agent_session || has_agent_session);
+    let is_legacy_stream_done = ((module_name == "ProxyStreamService" || module_name == "AiService")
+        && msg_lower.contains("streaming completed"))
+        || (msg == "API request completed"
+            && status_code > 0
+            && status_code < 400
+            && !is_aux
+            && !ctx.active_agent_session);
+
+    if (is_v2_message_done || is_v2_persisted || is_legacy_stream_done) && ctx.active {
+        ctx.active = false;
+        ctx.active_agent_session = false;
+        ctx.last_activity_at = now;
+        states.insert(
+            key,
+            TrackedState {
+                source_kind: "cherry",
+                provider: "Cherry Studio".to_string(),
+                title: "Cherry Studio".to_string(),
+                status: ClientStatus::Idle,
+                active_run_id: String::new(),
+                done_at: 0,
+                suppress_done: true,
+                event_at: now,
+                last_seen_at: now,
+            },
+        );
+        return true;
+    }
+
+    let is_http_err = msg == "API request completed"
+        && status_code >= 400
+        && !is_aux
+        && ctx.active
+        && !ctx.active_agent_session;
+    let is_stream_err = (level == "error" || msg == "Gateway stream failed")
         && matches!(
             module_name,
-            "AiService" | "ProxyStreamService" | "GatewayRequest" | "ApiGateway"
+            "AiService"
+                | "AiStreamManager"
+                | "ProxyStreamService"
+                | "GatewayRequest"
+                | "ApiGateway"
         )
-        && ctx.active;
+        && ctx.active
+        && (!ctx.active_agent_session || has_agent_session || module_name == "AiStreamManager");
 
     if is_http_err || is_stream_err {
         ctx.active = false;
+        ctx.active_agent_session = false;
         ctx.last_activity_at = now;
         let title = if ctx.last_model.is_empty() {
             "Cherry Studio 请求异常".to_string()
@@ -944,6 +1021,7 @@ fn build_companion_event(
             st.done_at = 0;
             st.suppress_done = true;
             cherry_ctx.active = false;
+            cherry_ctx.active_agent_session = false;
         }
     }
 
@@ -1001,6 +1079,7 @@ fn build_companion_event(
                 20_000
             }),
             ts: now,
+            ..Default::default()
         };
         sanitize_direct_agent_event(ev)
     } else {
@@ -1016,6 +1095,7 @@ fn build_companion_event(
             sound: Some(false),
             ttl_ms: None,
             ts: now,
+            ..Default::default()
         };
         sanitize_direct_agent_event(ev)
     }
@@ -1207,6 +1287,51 @@ mod tests {
 
         let done = r#"{"module":"ProxyStreamService","message":"Streaming completed"}"#;
         assert!(apply_cherry_log_line(done, 3000, &mut states, &mut ctx));
+        assert!(!ctx.active);
+        assert_eq!(states["cherry:studio"].status, ClientStatus::Idle);
+    }
+
+    #[test]
+    fn cherry_v228_agent_session_and_external_gateway_isolation() {
+        let mut states = HashMap::new();
+        let mut ctx = CherryCtx::default();
+
+        // External gateway call without agentSessionId must be ignored
+        let ext_start = r#"{"inputFormat":"openai","level":"info","message":"Starting streaming message","modelId":"deepseek-v4.1-flash","module":"GatewayRequest"}"#;
+        assert!(!apply_cherry_log_line(ext_start, 1000, &mut states, &mut ctx));
+        assert!(!ctx.active);
+
+        let ext_stream = r#"{"chatId":"gateway-abc","level":"info","message":"streamText started","module":"AiService"}"#;
+        assert!(!apply_cherry_log_line(ext_stream, 1100, &mut states, &mut ctx));
+        assert!(!ctx.active);
+
+        // Cherry Studio v2.2.8 own agent session activates working state
+        let agent_start = r#"{"chatId":"agent-session:2105c155","level":"info","message":"streamText started","module":"AiService"}"#;
+        assert!(apply_cherry_log_line(agent_start, 2000, &mut states, &mut ctx));
+        assert!(ctx.active);
+        assert!(ctx.active_agent_session);
+        assert_eq!(states["cherry:studio"].status, ClientStatus::Working);
+
+        let gw_model = r#"{"agentSessionId":"2105c155","level":"info","message":"Starting streaming message","modelId":"group/work","module":"GatewayRequest"}"#;
+        assert!(apply_cherry_log_line(gw_model, 2100, &mut states, &mut ctx));
+        assert_eq!(states["cherry:studio"].title, "Cherry · group/work");
+
+        // Concurrent external gateway completion must NOT prematurely clear the active agent session
+        let ext_done = r#"{"level":"info","message":"Message completed","modelId":"deepseek-v4.1-flash","module":"ProxyStreamService","streaming":true}"#;
+        assert!(!apply_cherry_log_line(ext_done, 2500, &mut states, &mut ctx));
+        assert!(ctx.active);
+
+        // Own agent session completion cleanly exits to Idle
+        let agent_done = r#"{"agentSessionId":"2105c155","level":"info","message":"Message completed","modelId":"group/work","module":"ProxyStreamService","streaming":true}"#;
+        assert!(apply_cherry_log_line(agent_done, 3000, &mut states, &mut ctx));
+        assert!(!ctx.active);
+        assert!(!ctx.active_agent_session);
+        assert_eq!(states["cherry:studio"].status, ClientStatus::Idle);
+
+        // User-aborted stream immediately clears to Idle
+        assert!(apply_cherry_log_line(agent_start, 4000, &mut states, &mut ctx));
+        let abort_line = r#"{"level":"info","message":"Aborting stream","module":"AiStreamManager","topicId":"agent-session:2105c155"}"#;
+        assert!(apply_cherry_log_line(abort_line, 4200, &mut states, &mut ctx));
         assert!(!ctx.active);
         assert_eq!(states["cherry:studio"].status, ClientStatus::Idle);
     }

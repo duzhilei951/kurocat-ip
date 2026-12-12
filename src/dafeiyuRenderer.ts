@@ -78,6 +78,8 @@ export interface DaFeiYuLayout {
   dizzyAmount?: number;
   boopAmount?: number;
   chinAmount?: number;
+  thinkingAmt?: number;
+  thinkingPhase?: number;
 }
 
 export interface DaFeiYuFishingPose {
@@ -743,6 +745,7 @@ export class DaFeiYuRenderer {
   private bodyTiltTarget = 0;
   private bodyDiveY = 0;
   private bodyBob = 0;
+  private lastThinkAmt = 0;
 
   private leftHand: HandState = {
     x: 155,
@@ -841,6 +844,7 @@ export class DaFeiYuRenderer {
       this.ripples.length > 0 ||
       this.particles.length > 0 ||
       now < this.blinkUntil ||
+      this.lastThinkAmt > 0.02 ||
       Math.abs(this.bodyShiftVel) > 0.5 ||
       Math.abs(this.bodyTiltVel) > 0.01
     );
@@ -1162,6 +1166,19 @@ export class DaFeiYuRenderer {
 
     const peekAmt = Math.max(0, Math.min(1, layout.peekAmount ?? 0));
     const isPeeking = peekAmt > 0.08;
+    const thinkAmt =
+      !layout.privacyMode &&
+      !isHappy &&
+      !isAsleep &&
+      !isPeeking &&
+      !mouseMode &&
+      !isTyping &&
+      dizzyAmt <= 0.08 &&
+      crossAmt <= 0.2
+        ? Math.max(0, Math.min(1, layout.thinkingAmt ?? 0))
+        : 0;
+    const thinkPhase = layout.thinkingPhase ?? 0;
+    this.lastThinkAmt = thinkAmt;
 
     // 2) Body spring physics
     if (isPeeking) {
@@ -1192,6 +1209,10 @@ export class DaFeiYuRenderer {
       this.bodyShiftTarget = baseShift + (layout.mouseNX - 0.5) * 12;
       this.bodyTiltTarget = -0.10;
       this.bodyDiveY += (8 - this.bodyDiveY) * (1 - Math.exp(-10 * dt));
+    } else if (thinkAmt > 0.005) {
+      this.bodyShiftTarget = 0;
+      this.bodyTiltTarget = (0.085 + Math.sin(thinkPhase) * 0.026) * thinkAmt;
+      this.bodyDiveY *= Math.exp(-9 * dt);
     } else if (!isTyping) {
       this.bodyShiftTarget = 0;
       if (curiousAmt > 0.12 && layout.cursor) {
@@ -1254,8 +1275,15 @@ export class DaFeiYuRenderer {
       gazeTx = Math.max(-maxX, Math.min(maxX, localDx / 21));
       gazeTy = Math.max(-maxY, Math.min(maxY, localDy / 29));
     }
+    if (thinkAmt > 0.005) {
+      const w = thinkAmt * 0.85;
+      const thinkGazeX = -2.2 + Math.sin(thinkPhase * 0.5) * 1.1;
+      const thinkGazeY = -2.4;
+      gazeTx = gazeTx * (1 - w) + thinkGazeX * w;
+      gazeTy = gazeTy * (1 - w) + thinkGazeY * w;
+    }
 
-    const gazeRate = gazeTarget ? 24 : 8.5;
+    const gazeRate = gazeTarget || thinkAmt > 0.05 ? 20 : 8.5;
     const gazeLerp = 1 - Math.exp(-gazeRate * dt);
     this.eyeGazeX += (gazeTx - this.eyeGazeX) * gazeLerp;
     this.eyeGazeY += (gazeTy - this.eyeGazeY) * gazeLerp;
