@@ -172,9 +172,24 @@ static WIN_DISPLAY_SLEEP_TRACKER: std::sync::Mutex<WindowsDisplaySleepTracker> =
     std::sync::Mutex::new(WindowsDisplaySleepTracker::new());
 
 #[cfg(windows)]
+static WIN_DISPLAY_WAKE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
 #[inline]
 pub(crate) fn is_windows_display_sleeping() -> bool {
     WIN_DISPLAY_SLEEPING.load(Ordering::Acquire)
+}
+
+#[cfg(windows)]
+#[inline]
+pub(crate) fn windows_display_wake_seq() -> u64 {
+    WIN_DISPLAY_WAKE_SEQ.load(Ordering::Acquire)
+}
+
+#[cfg(windows)]
+#[inline]
+fn bump_windows_display_wake_seq() {
+    WIN_DISPLAY_WAKE_SEQ.fetch_add(1, Ordering::Release);
 }
 
 #[cfg(windows)]
@@ -2164,7 +2179,7 @@ fn is_display_power_setting_guid(guid: &[u8; 16]) -> bool {
 #[cfg(windows)]
 mod win_raw_input {
     use super::{
-        is_display_power_setting_guid, is_windows_pen_extra_info,
+        bump_windows_display_wake_seq, is_display_power_setting_guid, is_windows_pen_extra_info,
         notify_windows_display_sleep_transition, post_windows_thread_msg, record_pen_input,
         record_regular_mouse_input, win_nonzero_tick32, win_tick_count_u32, RawHookMsg,
         HOOKS_PAUSED, HOOK_TX, LAST_HOOK_MOUSE_MS, LAST_HOOK_MOUSE_X, LAST_HOOK_MOUSE_Y,
@@ -2521,6 +2536,7 @@ mod win_raw_input {
                 event,
                 PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
             ) {
+                bump_windows_display_wake_seq();
                 if let Ok(mut guard) = WIN_DISPLAY_SLEEP_TRACKER.lock() {
                     let next = guard.on_system_resume();
                     drop(guard);
@@ -2536,6 +2552,9 @@ mod win_raw_input {
                 let pbs = &*(lparam as *const PowerBroadcastSetting);
                 if is_display_power_setting_guid(&pbs.power_setting) && pbs.data_length >= 1 {
                     let monitor_off = pbs.data[0] == 0;
+                    if !monitor_off {
+                        bump_windows_display_wake_seq();
+                    }
                     if let Ok(mut guard) = WIN_DISPLAY_SLEEP_TRACKER.lock() {
                         let next = guard.on_monitor_power(monitor_off);
                         drop(guard);
@@ -2558,6 +2577,7 @@ mod win_raw_input {
                 event,
                 WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT
             ) {
+                bump_windows_display_wake_seq();
                 if let Ok(mut guard) = WIN_DISPLAY_SLEEP_TRACKER.lock() {
                     let next = guard.on_session_unlock();
                     drop(guard);

@@ -7,8 +7,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use crate::AppState;
 
 /// Hard upper bound for temporary upward bubble headroom (logical CSS px).
-/// Fits up to 4 stacked multi-session status pills even at small pet scales.
-const MAX_HEADROOM_LOG: f64 = 220.0;
+/// Fits up to 4 stacked two-line multi-session status pills even at small pet scales (#291, #297).
+const MAX_HEADROOM_LOG: f64 = 360.0;
 
 /// Hard upper bound for temporary horizontal bubble apron expansion (left + right combined,
 /// logical CSS px). Allows shrinking the cat down to 20% (`100px`) while keeping AI status
@@ -54,6 +54,64 @@ impl BubbleInsetsLog {
     pub(crate) fn is_active(self) -> bool {
         self.top > 0.0 || self.left > 0.0 || self.right > 0.0
     }
+}
+
+/// Tolerance (physical px) for comparing a derived pet-stage height with the canonical one.
+#[cfg(any(target_os = "linux", test))]
+const LINUX_BASE_HEIGHT_TOL: i32 = 2;
+
+/// Guards the pet "base height" derived from the live window against unexplained growth (#306).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn clamp_base_height_to_canonical(
+    base_height: i32,
+    canonical_height: i32,
+) -> (i32, i32) {
+    if canonical_height < 1 || base_height <= canonical_height + LINUX_BASE_HEIGHT_TOL {
+        return (base_height.max(1), 0);
+    }
+    (canonical_height, base_height - canonical_height)
+}
+
+/// Whether a post-resize geometry read-back may be trusted on Linux (#306).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_readback_is_applied(
+    actual_w: u32,
+    actual_h: u32,
+    requested_w: u32,
+    requested_h: u32,
+    prev_w: u32,
+    prev_h: u32,
+) -> bool {
+    if actual_w < requested_w || actual_h < requested_h {
+        return false;
+    }
+    if (requested_w != prev_w || requested_h != prev_h) && actual_w == prev_w && actual_h == prev_h
+    {
+        return false;
+    }
+    true
+}
+
+/// Canonical pet stage height in physical px for the current `keyboardLayout` + `scale`.
+#[cfg(target_os = "linux")]
+fn canonical_stage_height_phys(app: &AppHandle) -> Option<i32> {
+    if crate::handover_stage::is_active(app) {
+        return None;
+    }
+    let state = app.state::<AppState>();
+    let (layout, scale) = {
+        let s = state.settings.lock().ok()?;
+        (s.keyboard_layout.clone(), s.scale)
+    };
+    let dpi = app
+        .get_webview_window("main")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0)
+        .max(0.1);
+    let (_, base_h_log) = crate::window_dimensions(&layout, scale);
+    Some((base_h_log * dpi).round() as i32)
 }
 
 #[derive(Default, Clone, Copy)]
@@ -315,6 +373,16 @@ fn apply_headroom_on_main(
     let base_y = pos_y + safe_cur.top;
     let base_w = (win_w as i32 - safe_cur.left - safe_cur.right).max(1);
     let base_h = (win_h as i32 - safe_cur.top).max(1);
+    #[cfg(target_os = "linux")]
+    let (base_y, base_h, absorbed_top) = {
+        let (clamped, absorbed) = clamp_base_height_to_canonical(
+            base_h,
+            canonical_stage_height_phys(app).unwrap_or(i32::MAX),
+        );
+        (base_y + absorbed, clamped, absorbed)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let absorbed_top: i32 = 0;
 
     let clamped_top_log = if requested_top_log.is_finite() {
         requested_top_log.clamp(0.0, MAX_HEADROOM_LOG)
@@ -366,7 +434,7 @@ fn apply_headroom_on_main(
         left: target_left_phys,
         right: target_right_phys,
     };
-    if target_phys == cur.phys && safe_cur == cur.phys {
+    if target_phys == cur.phys && safe_cur == cur.phys && absorbed_top == 0 {
         return Ok(BubbleInsetsLog {
             epoch: cur.epoch,
             stale: false,
@@ -394,7 +462,11 @@ fn apply_headroom_on_main(
             .zip(win.outer_size().ok())
             .map(|(p, s)| (p.x, p.y, s.width, s.height));
         if let Some((ax, ay, aw, ah)) = actual_rect {
-            if aw == new_w && ah == new_h {
+            #[cfg(target_os = "linux")]
+            let stale_readback = !linux_readback_is_applied(aw, ah, new_w, new_h, win_w, win_h);
+            #[cfg(not(target_os = "linux"))]
+            let stale_readback = false;
+            if stale_readback || (aw == new_w && ah == new_h) {
                 target_phys
             } else {
                 let extra_w = (aw as i32 - base_w).max(0);
@@ -653,6 +725,28 @@ pub(crate) fn dpi_changed(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn linux_base_height_never_ratchets_above_canonical_stage() {
+        use super::clamp_base_height_to_canonical;
+        assert_eq!(clamp_base_height_to_canonical(220, 220), (220, 0));
+        assert_eq!(clamp_base_height_to_canonical(222, 220), (222, 0));
+        assert_eq!(clamp_base_height_to_canonical(1052, 220), (220, 832));
+        assert_eq!(clamp_base_height_to_canonical(380, 220), (220, 160));
+        assert_eq!(clamp_base_height_to_canonical(380, 0), (380, 0));
+        assert_eq!(clamp_base_height_to_canonical(1, 0), (1, 0));
+    }
+
+    #[test]
+    fn linux_readback_smaller_than_request_is_stale() {
+        use super::linux_readback_is_applied;
+        assert!(linux_readback_is_applied(280, 380, 280, 380, 280, 220));
+        assert!(linux_readback_is_applied(300, 380, 280, 380, 280, 220));
+        assert!(!linux_readback_is_applied(280, 220, 280, 380, 280, 220));
+        assert!(!linux_readback_is_applied(210, 380, 280, 380, 210, 220));
+        assert!(!linux_readback_is_applied(280, 380, 280, 290, 280, 380));
+        assert!(linux_readback_is_applied(280, 290, 280, 290, 280, 380));
+    }
+
     use super::{
         compute_horizontal_extension, compute_top_extension, sanitize_insets_for_window,
         sanitize_log_insets_for_window, BubbleInsetsLog, BubbleInsetsPhys,

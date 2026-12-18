@@ -693,6 +693,17 @@ html.win7-ulw-mode .treat-hud-pill {
   animation: agentBubbleOut 0.18s ease-in forwards;
 }
 
+.agent-bubble-overflow-pill {
+  padding: 2px 9px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: rgba(235, 240, 250, 0.88);
+  background: rgba(24, 27, 36, 0.86);
+  border-color: rgba(255, 255, 255, 0.22);
+  animation: none;
+}
+
 @keyframes agentBubbleOut {
   from {
     opacity: 1;
