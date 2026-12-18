@@ -613,7 +613,7 @@ fn rescue_stranded_free_placement_if_needed(
                         settings.y = Some(target.position.y);
                         save_settings(&settings);
                     }
-                }
+                };
             }
         }
     }
