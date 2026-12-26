@@ -260,7 +260,10 @@
     "summary_startup_admin": "Admin Auto",
     "summary_startup_auto": "Autostart",
     "summary_startup_manual": "Manual",
-    "update_retry": "⚠ Retry"
+    "update_retry": "⚠ Retry",
+    "toggle_hide_from_capture": "Hide in Screenshots",
+    "toggle_hide_from_capture_title": "Automatically hide the desktop pet from screenshots and screen sharing (OBS overlay and Live capture window stay unaffected)",
+    "summary_capture_hide_on": "No Capture"
   },
   "privacy": {
     "keys_hidden": "🔒 Password entry · keys hidden",
@@ -376,7 +379,8 @@
     "interact_menu": "Companion",
     "system_menu": "Preferences",
     "quit": "Quit KuroCat",
-    "feed_treat": "🐟 Feed Cat Treat"
+    "feed_treat": "🐟 Feed Cat Treat",
+    "hide_from_capture": "Hide Pet in Screenshots & Screen Sharing"
   },
   "fishing": {
     "catch_drumstick_name": "Crispy Drumstick",

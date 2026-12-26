@@ -102,6 +102,7 @@ interface AppSettings {
   whiteKeyboard?: boolean;
   keyboardOrientation: KeyboardOrientation;
   privacyPasswordGuard: boolean;
+  hideFromCapture?: boolean;
   tailKeyMode: TailKeyMode;
   tailKeyIds: string[];
   obsEnabled?: boolean;
@@ -241,6 +242,7 @@ let settings: AppSettings = {
   whiteKeyboard: false,
   keyboardOrientation: 'cat',
   privacyPasswordGuard: true,
+  hideFromCapture: false,
   tailKeyMode: 'smart',
   tailKeyIds: [...DEFAULT_TAIL_KEY_IDS],
   obsEyeAnchor: 'center',
@@ -1015,6 +1017,8 @@ type BubbleHeadroomInsets = {
   top: number;
   left: number;
   right: number;
+  baseWidth?: number;
+  baseHeight?: number;
   epoch?: number;
   stale?: boolean;
 };
@@ -1023,6 +1027,8 @@ type BubbleHeadroomRequest = { top: number; horiz: number };
 let appliedBubbleHeadroomLog = 0;
 let appliedBubbleLeftLog = 0;
 let appliedBubbleRightLog = 0;
+let canonicalBaseStageW = 0;
+let canonicalBaseStageH = 0;
 let bubbleHeadroomEpoch = 0;
 let lastBubbleReqTop = 0;
 let lastBubbleReqHoriz = 0;
@@ -1031,6 +1037,90 @@ let bubbleHeadroomInFlight = false;
 let bubbleHeadroomQueuedReq: BubbleHeadroomRequest | null = null;
 let bubbleHeadroomShrinkTimer: number | null = null;
 let bubbleLayoutRafId: number | null = null;
+let awaitingHeadroomWmSize = false;
+let headroomWmSizeTimer: number | null = null;
+
+function clearHeadroomWmSizeWait(): void {
+  awaitingHeadroomWmSize = false;
+  if (headroomWmSizeTimer !== null) {
+    window.clearTimeout(headroomWmSizeTimer);
+    headroomWmSizeTimer = null;
+  }
+}
+
+function updateCanonicalBaseStage(baseWidth?: number, baseHeight?: number): void {
+  if (typeof baseWidth === 'number' && Number.isFinite(baseWidth) && baseWidth > 1) {
+    canonicalBaseStageW = Math.round(baseWidth);
+  }
+  if (typeof baseHeight === 'number' && Number.isFinite(baseHeight) && baseHeight > 1) {
+    canonicalBaseStageH = Math.round(baseHeight);
+  }
+}
+
+/**
+ * Syncs `--bubble-headroom` and `--bubble-pad-left/right` from Rust-applied insets, clamped
+ * strictly against the real extra viewport space (`window.innerHeight - canonicalBaseStageH`,
+ * `window.innerWidth - canonicalBaseStageW`). Guarantees `.pet-stage` (`calc(100vh - headroom)`)
+ * can NEVER shrink the pet if WebView2 lags behind native `WM_SIZE` or OS clamps the window.
+ */
+function syncBubbleInsetsCssClampedToViewport(): void {
+  let effTop = appliedBubbleHeadroomLog;
+  if (effTop > 0 && canonicalBaseStageH > 0 && window.innerHeight > 0) {
+    const actualExtraH = Math.max(0, Math.round(window.innerHeight - canonicalBaseStageH));
+    if (actualExtraH < effTop - 2) {
+      effTop = actualExtraH;
+    }
+  }
+  document.documentElement.style.setProperty('--bubble-headroom', `${effTop}px`);
+
+  const appliedHoriz = appliedBubbleLeftLog + appliedBubbleRightLog;
+  if (appliedHoriz > 0) {
+    let effLeft = appliedBubbleLeftLog;
+    let effRight = appliedBubbleRightLog;
+    if (canonicalBaseStageW > 0 && window.innerWidth > 0) {
+      const actualExtraW = Math.max(0, Math.round(window.innerWidth - canonicalBaseStageW));
+      if (actualExtraW < appliedHoriz - 2) {
+        const ratio = appliedBubbleLeftLog / appliedHoriz;
+        effLeft = Math.round(actualExtraW * ratio);
+        effRight = Math.max(0, actualExtraW - effLeft);
+      }
+    }
+    document.documentElement.style.setProperty('--bubble-pad-left', `${effLeft}px`);
+    document.documentElement.style.setProperty('--bubble-pad-right', `${effRight}px`);
+  } else {
+    document.documentElement.style.removeProperty('--bubble-pad-left');
+    document.documentElement.style.removeProperty('--bubble-pad-right');
+  }
+}
+
+function applyBubbleHeadroomSync(raw: BubbleHeadroomInsets | null): void {
+  if (!raw) return;
+  if (typeof raw.epoch === 'number' && Number.isFinite(raw.epoch)) {
+    if (raw.epoch < bubbleHeadroomEpoch) return;
+    bubbleHeadroomEpoch = raw.epoch;
+  }
+  const nextTop = Number.isFinite(raw.top) && raw.top > 0 ? raw.top : 0;
+  const nextLeft = Number.isFinite(raw.left) && raw.left > 0 ? raw.left : 0;
+  const nextRight = Number.isFinite(raw.right) && raw.right > 0 ? raw.right : 0;
+  const insetsChanged =
+    Math.abs(nextTop - appliedBubbleHeadroomLog) > 0.5 ||
+    Math.abs(nextLeft - appliedBubbleLeftLog) > 0.5 ||
+    Math.abs(nextRight - appliedBubbleRightLog) > 0.5;
+  appliedBubbleHeadroomLog = nextTop;
+  appliedBubbleLeftLog = nextLeft;
+  appliedBubbleRightLog = nextRight;
+  lastBubbleReqTop = Math.round(nextTop);
+  lastBubbleReqHoriz = Math.round(nextLeft + nextRight);
+  updateCanonicalBaseStage(raw.baseWidth, raw.baseHeight);
+  clearHeadroomWmSizeWait();
+  syncBubbleInsetsCssClampedToViewport();
+  clearTransientStageLocks();
+  if (insetsChanged) {
+    engine?.resize();
+    engine3d?.resize();
+  }
+  scheduleAgentBubbleLayout();
+}
 
 function clearTransientStageLocks(): void {
   document.documentElement.style.removeProperty('--pet-stage-h');
@@ -1050,6 +1140,7 @@ function resetBubbleHeadroomCss(nextEpoch?: number): void {
   lastBubbleReqHoriz = 0;
   lastClampedReqTop = 0;
   bubbleHeadroomQueuedReq = null;
+  clearHeadroomWmSizeWait();
   if (bubbleHeadroomShrinkTimer !== null) {
     window.clearTimeout(bubbleHeadroomShrinkTimer);
     bubbleHeadroomShrinkTimer = null;
@@ -1226,6 +1317,8 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
               top: Number.isFinite(raw?.top) && raw.top > 0 ? raw.top : 0,
               left: Number.isFinite(raw?.left) && raw.left > 0 ? raw.left : 0,
               right: Number.isFinite(raw?.right) && raw.right > 0 ? raw.right : 0,
+              baseWidth: raw?.baseWidth,
+              baseHeight: raw?.baseHeight,
               epoch: raw?.epoch,
             };
       if (typeof parsed.epoch === 'number' && parsed.epoch > bubbleHeadroomEpoch) {
@@ -1236,21 +1329,55 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
       appliedBubbleLeftLog = parsed.left;
       appliedBubbleRightLog = parsed.right;
       lastClampedReqTop = parsed.top < targetTop - 1 ? targetTop : 0;
+      updateCanonicalBaseStage(parsed.baseWidth, parsed.baseHeight);
 
-      document.documentElement.style.setProperty('--bubble-headroom', `${parsed.top}px`);
-      if (parsed.left > 0 || parsed.right > 0) {
-        document.documentElement.style.setProperty('--bubble-pad-left', `${parsed.left}px`);
-        document.documentElement.style.setProperty('--bubble-pad-right', `${parsed.right}px`);
+      const expectedHoriz = parsed.left + parsed.right;
+      const baseW = Math.max(1, Math.round(parsed.baseWidth || canonicalBaseStageW || getPetStageWidth()));
+      const baseH = Math.max(1, Math.round(parsed.baseHeight || canonicalBaseStageH || getPetStageHeight()));
+      // Require actual viewport (`window.innerWidth`/`window.innerHeight`) to reach `base + inset`
+      // (within 2px DPI rounding tolerance) BEFORE releasing stage locks; otherwise `.pet-stage`
+      // (`calc(100vh - var(--bubble-headroom))`) would shrink the pet while a bubble is open.
+      const expectedMinW = Math.round(baseW + expectedHoriz) - 2;
+      const expectedMinH = Math.round(baseH + parsed.top) - 2;
+      const horizPendingWmSize = expectedHoriz > 0 && window.innerWidth < expectedMinW;
+      const vertPendingWmSize = parsed.top > 0 && window.innerHeight < expectedMinH;
+      if (horizPendingWmSize || vertPendingWmSize) {
+        if (horizPendingWmSize) {
+          document.documentElement.style.setProperty('--bubble-stage-w', `${baseW}px`);
+          document.documentElement.style.setProperty(
+            '--bubble-pad-left',
+            `calc((100vw - ${baseW}px) * ${expectedHoriz > 0 ? parsed.left / expectedHoriz : 0.5})`,
+          );
+        }
+        if (vertPendingWmSize) {
+          document.documentElement.style.setProperty('--pet-stage-h', `${baseH}px`);
+        }
+        awaitingHeadroomWmSize = true;
+        if (headroomWmSizeTimer !== null) {
+          window.clearTimeout(headroomWmSizeTimer);
+        }
+        const waitEpoch = bubbleHeadroomEpoch;
+        headroomWmSizeTimer = window.setTimeout(() => {
+          headroomWmSizeTimer = null;
+          if (!awaitingHeadroomWmSize || waitEpoch !== bubbleHeadroomEpoch) return;
+          awaitingHeadroomWmSize = false;
+          syncBubbleInsetsCssClampedToViewport();
+          clearTransientStageLocks();
+          engine?.resize();
+          engine3d?.resize();
+          applyAgentBubbleStackPosition();
+          scheduleAgentBubbleLayout();
+        }, 180);
       } else {
-        document.documentElement.style.removeProperty('--bubble-pad-left');
-        document.documentElement.style.removeProperty('--bubble-pad-right');
+        clearHeadroomWmSizeWait();
+        syncBubbleInsetsCssClampedToViewport();
+        // Always release temporary px locks so `.pet-stage` tracks real viewport dimensions
+        // via `calc(100vw - left - right)` / `calc(100vh - top)`.
+        clearTransientStageLocks();
+        engine?.resize();
+        engine3d?.resize();
+        applyAgentBubbleStackPosition();
       }
-      // Always release temporary px locks so `.pet-stage` tracks real viewport dimensions
-      // via `calc(100vw - left - right)` / `calc(100vh - top)`.
-      clearTransientStageLocks();
-      engine?.resize();
-      engine3d?.resize();
-      applyAgentBubbleStackPosition();
       if (Math.abs(parsed.left + parsed.right - prevHoriz) > 0.5) {
         scheduleAgentBubbleLayout();
       }
@@ -1345,6 +1472,28 @@ const agentCompanion = new AgentCompanionController({
 });
 
 window.addEventListener('resize', () => {
+  if (awaitingHeadroomWmSize) {
+    const expectedHoriz = appliedBubbleLeftLog + appliedBubbleRightLog;
+    const expectedMinW =
+      canonicalBaseStageW > 0
+        ? Math.round(canonicalBaseStageW + expectedHoriz) - 2
+        : Math.round(expectedHoriz) + 32;
+    const expectedMinH =
+      canonicalBaseStageH > 0
+        ? Math.round(canonicalBaseStageH + appliedBubbleHeadroomLog) - 2
+        : Math.round(appliedBubbleHeadroomLog) + 32;
+    const horizReady = expectedHoriz <= 0 || window.innerWidth >= expectedMinW;
+    const vertReady = appliedBubbleHeadroomLog <= 0 || window.innerHeight >= expectedMinH;
+    if (horizReady && vertReady) {
+      clearHeadroomWmSizeWait();
+      syncBubbleInsetsCssClampedToViewport();
+      clearTransientStageLocks();
+      engine?.resize();
+      engine3d?.resize();
+      scheduleAgentBubbleLayout();
+      return;
+    }
+  }
   // Self-heal if native window shrank underneath stale bubble insets or transient px locks.
   if (
     !bubbleHeadroomInFlight &&
@@ -1353,6 +1502,13 @@ window.addEventListener('resize', () => {
         window.innerWidth <= appliedBubbleLeftLog + appliedBubbleRightLog + 32))
   ) {
     resetBubbleHeadroomCss();
+  } else if (
+    appliedBubbleHeadroomLog > 0 ||
+    appliedBubbleLeftLog > 0 ||
+    appliedBubbleRightLog > 0
+  ) {
+    // Re-sync clamped headroom/pads whenever a late `WM_SIZE` finally expands or adjusts the viewport.
+    syncBubbleInsetsCssClampedToViewport();
   }
   engine?.resize();
   engine3d?.resize();
@@ -2113,7 +2269,10 @@ function setHoverFadeState(nextActive: boolean, immediateRestore = false): void 
   }
 }
 
-let adminStatus: { supported: boolean; elevated: boolean } = { supported: false, elevated: false };
+let adminStatus: { supported: boolean; elevated: boolean; captureExclusionSupported?: boolean } = {
+  supported: false,
+  elevated: false,
+};
 
 function syncMenuUI(): void {
   setActiveLocale(settings.language, resolvedBackendLocale);
@@ -2169,6 +2328,15 @@ function syncMenuUI(): void {
       if (el) el.textContent = on ? '✓' : '';
     };
     setCheck('chk-privacy', settings.privacyPasswordGuard !== false);
+    setCheck('chk-hide-from-capture', Boolean(settings.hideFromCapture));
+    const btnHideFromCapture = document.getElementById('btn-hide-from-capture') as HTMLButtonElement | null;
+    if (btnHideFromCapture) {
+      const captureHideSupported =
+        adminStatus.captureExclusionSupported !== undefined
+          ? adminStatus.captureExclusionSupported
+          : isWindowsPlatform() || isMacPlatform();
+      btnHideFromCapture.classList.toggle('hidden', !captureHideSupported);
+    }
     setCheck('chk-bubbles', settings.showKeyBubbles);
     setCheck('chk-lock', settings.clickThroughLocked);
     setCheck('chk-sound', settings.soundEnabled);
@@ -2955,7 +3123,7 @@ async function bootstrap(): Promise<void> {
       invoke<ExternalSpritePack[]>('get_sprite_packs').catch(() => []),
       invoke<string>('get_app_version'),
       invoke<string>('get_resolved_locale').catch(() => ''),
-      invoke<{ supported: boolean; elevated: boolean }>('get_admin_status').catch(() => ({
+      invoke<{ supported: boolean; elevated: boolean; captureExclusionSupported?: boolean }>('get_admin_status').catch(() => ({
         supported: false,
         elevated: false,
       })),
@@ -3634,6 +3802,10 @@ async function bootstrap(): Promise<void> {
     engine?.resize();
     engine3d?.resize();
     scheduleAgentBubbleLayout();
+  });
+
+  await listen<BubbleHeadroomInsets | null>('kuro-bubble-headroom-sync', (ev) => {
+    applyBubbleHeadroomSync(ev.payload);
   });
 
   await listen<boolean>('kuro-privacy', (ev) => {
@@ -4796,6 +4968,9 @@ async function bootstrap(): Promise<void> {
         break;
       case 'toggle-privacy':
         void applySettingsPatch({ privacyPasswordGuard: !(settings.privacyPasswordGuard !== false) });
+        break;
+      case 'toggle-hide-from-capture':
+        void applySettingsPatch({ hideFromCapture: !settings.hideFromCapture });
         break;
       case 'toggle-bubbles':
         void applySettingsPatch({ showKeyBubbles: !settings.showKeyBubbles });

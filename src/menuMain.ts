@@ -72,6 +72,7 @@ interface AppSettings {
   whiteKeyboard?: boolean;
   keyboardOrientation: KeyboardOrientation;
   privacyPasswordGuard: boolean;
+  hideFromCapture?: boolean;
   tailKeyMode: TailKeyMode;
   tailKeyIds: string[];
   obsEnabled: boolean;
@@ -119,6 +120,7 @@ interface AdminStatus {
   elevated: boolean;
   macInputDiag?: boolean;
   linuxWaylandInputHint?: boolean;
+  captureExclusionSupported?: boolean;
 }
 
 interface PetRuntimeStatus {
@@ -223,6 +225,7 @@ let settings: AppSettings = {
   whiteKeyboard: false,
   keyboardOrientation: 'cat',
   privacyPasswordGuard: true,
+  hideFromCapture: false,
   tailKeyMode: 'smart',
   tailKeyIds: [...DEFAULT_TAIL_KEY_IDS],
   obsEnabled: false,
@@ -1415,10 +1418,21 @@ function syncInteractCollapseUI(): void {
   }
 
   if (companionSummaryPillEl) {
-    companionSummaryPillEl.textContent =
-      settings.privacyPasswordGuard !== false
-        ? t('menu.summary_privacy_on')
-        : t('menu.summary_privacy_off');
+    const captureHideSupported =
+      adminStatus.captureExclusionSupported !== undefined
+        ? adminStatus.captureExclusionSupported
+        : isWindowsPlatform() || isMacPlatform();
+    const captureHideOn = captureHideSupported && Boolean(settings.hideFromCapture);
+    const privacyOn = settings.privacyPasswordGuard !== false;
+    if (captureHideOn && privacyOn) {
+      companionSummaryPillEl.textContent = `${t('menu.summary_privacy_on')} · ${t('menu.summary_capture_hide_on')}`;
+    } else if (captureHideOn) {
+      companionSummaryPillEl.textContent = t('menu.summary_capture_hide_on');
+    } else {
+      companionSummaryPillEl.textContent = t(
+        privacyOn ? 'menu.summary_privacy_on' : 'menu.summary_privacy_off',
+      );
+    }
     companionSummaryPillEl.classList.toggle('hidden', !interactCollapsed.companion);
   }
 
@@ -1538,6 +1552,15 @@ function syncUI(): void {
   });
 
   setToggleSwitch('sw-privacy', settings.privacyPasswordGuard !== false);
+  setToggleSwitch('sw-hide-from-capture', Boolean(settings.hideFromCapture));
+  const swHideFromCaptureEl = document.getElementById('sw-hide-from-capture');
+  if (swHideFromCaptureEl) {
+    const captureHideSupported =
+      adminStatus.captureExclusionSupported !== undefined
+        ? adminStatus.captureExclusionSupported
+        : isWindowsPlatform() || isMacPlatform();
+    swHideFromCaptureEl.classList.toggle('hidden', !captureHideSupported);
+  }
   setToggleSwitch('sw-bubbles', settings.showKeyBubbles);
   setToggleSwitch('sw-lock', settings.clickThroughLocked);
   setToggleSwitch('sw-sound', settings.soundEnabled);
@@ -2243,6 +2266,9 @@ async function bootstrap(): Promise<void> {
       switch (target.dataset.action) {
         case 'toggle-privacy':
           void applySettingsPatch({ privacyPasswordGuard: !(settings.privacyPasswordGuard !== false) });
+          break;
+        case 'toggle-hide-from-capture':
+          void applySettingsPatch({ hideFromCapture: !settings.hideFromCapture });
           break;
         case 'toggle-bubbles':
           void applySettingsPatch({ showKeyBubbles: !settings.showKeyBubbles });

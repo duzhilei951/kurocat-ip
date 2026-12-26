@@ -260,7 +260,10 @@
     "summary_startup_admin": "管理者自動",
     "summary_startup_auto": "自動起動",
     "summary_startup_manual": "手動起動",
-    "update_retry": "⚠ 再試行"
+    "update_retry": "⚠ 再試行",
+    "toggle_hide_from_capture": "スクショ時に自動非表示",
+    "toggle_hide_from_capture_title": "オンにするとスクリーンショットや画面共有でデスクトップペットを自動的に非表示にします（OBS透過ソース・配信ウィンドウには影響しません）",
+    "summary_capture_hide_on": "撮影非表示"
   },
   "privacy": {
     "keys_hidden": "🔒 パスワード入力中 · キー非表示",
@@ -376,7 +379,8 @@
     "interact_menu": "反応・ガード",
     "system_menu": "環境設定",
     "quit": "KuroCat を終了",
-    "feed_treat": "🐟 猫おやつをあげる"
+    "feed_treat": "🐟 猫おやつをあげる",
+    "hide_from_capture": "スクショ・画面共有時にペットを非表示"
   },
   "fishing": {
     "catch_drumstick_name": "こんがりチキン",

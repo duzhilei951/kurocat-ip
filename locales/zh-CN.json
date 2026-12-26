@@ -260,7 +260,10 @@
     "summary_startup_admin": "管理员自启",
     "summary_startup_auto": "开机自启",
     "summary_startup_manual": "手动启动",
-    "update_retry": "⚠ 重试"
+    "update_retry": "⚠ 重试",
+    "toggle_hide_from_capture": "截图时自动隐藏",
+    "toggle_hide_from_capture_title": "开启后系统截图、微信/QQ 截图与共享屏幕时自动隐藏桌面猫（不影响 OBS 透明源与直播捕获窗）",
+    "summary_capture_hide_on": "截图隐藏"
   },
   "privacy": {
     "keys_hidden": "🔒 密码输入中 · 已隐藏按键",
@@ -376,7 +379,8 @@
     "interact_menu": "陪伴与互动",
     "system_menu": "偏好与系统",
     "quit": "退出 KuroCat",
-    "feed_treat": "🐟 喂一根猫条"
+    "feed_treat": "🐟 喂一根猫条",
+    "hide_from_capture": "截图/共享屏幕时自动隐藏桌宠"
   },
   "fishing": {
     "catch_drumstick_name": "鲜嫩大鸡腿",

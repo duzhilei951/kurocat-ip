@@ -260,7 +260,10 @@
     "summary_startup_admin": "관리자 자동",
     "summary_startup_auto": "자동 시작",
     "summary_startup_manual": "수동 시작",
-    "update_retry": "⚠ 재시도"
+    "update_retry": "⚠ 재시도",
+    "toggle_hide_from_capture": "스크린샷 시 자동 숨김",
+    "toggle_hide_from_capture_title": "켜면 스크린샷 및 화면 공유 시 데스크톱 펫이 자동으로 숨겨집니다 (OBS 투명 소스 및 라이브 캡처 창에는 영향 없음)",
+    "summary_capture_hide_on": "캡처 숨김"
   },
   "privacy": {
     "keys_hidden": "🔒 비밀번호 입력 중 · 키 숨김",
@@ -376,7 +379,8 @@
     "interact_menu": "동반 설정",
     "system_menu": "환경 설정",
     "quit": "KuroCat 종료",
-    "feed_treat": "🐟 츄르 간식 주기"
+    "feed_treat": "🐟 츄르 간식 주기",
+    "hide_from_capture": "스크린샷·화면 공유 시 펫 자동 숨김"
   },
   "fishing": {
     "catch_drumstick_name": "바삭한 닭다리",

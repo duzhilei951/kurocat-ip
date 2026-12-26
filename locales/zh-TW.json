@@ -260,7 +260,10 @@
     "summary_startup_admin": "管理員自啟",
     "summary_startup_auto": "開機自啟",
     "summary_startup_manual": "手動啟動",
-    "update_retry": "⚠ 重試"
+    "update_retry": "⚠ 重試",
+    "toggle_hide_from_capture": "截圖時自動隱藏",
+    "toggle_hide_from_capture_title": "開啟後系統截圖、通訊軟體截圖與螢幕分享時自動隱藏桌寵（不影響 OBS 透明源與直播擷取窗）",
+    "summary_capture_hide_on": "截圖隱藏"
   },
   "privacy": {
     "keys_hidden": "🔒 密碼輸入中 · 已隱藏按鍵",
@@ -376,7 +379,8 @@
     "interact_menu": "陪伴與互動",
     "system_menu": "偏好與系統",
     "quit": "結束 KuroCat",
-    "feed_treat": "🐟 餵一根貓條"
+    "feed_treat": "🐟 餵一根貓條",
+    "hide_from_capture": "截圖/螢幕分享時自動隱藏桌寵"
   },
   "fishing": {
     "catch_drumstick_name": "鮮嫩大雞腿",

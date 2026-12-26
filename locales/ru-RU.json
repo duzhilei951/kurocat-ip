@@ -260,7 +260,10 @@
     "summary_startup_admin": "Авто (Админ)",
     "summary_startup_auto": "Автозапуск",
     "summary_startup_manual": "Вручную",
-    "update_retry": "⚠ Повторить"
+    "update_retry": "⚠ Повторить",
+    "toggle_hide_from_capture": "Скрывать на скриншотах",
+    "toggle_hide_from_capture_title": "Автоматически скрывать питомца на скриншотах и при демонстрации экрана (не влияет на OBS и окно Live)",
+    "summary_capture_hide_on": "Скрыт в захвате"
   },
   "privacy": {
     "keys_hidden": "🔒 Ввод пароля · клавиши скрыты",
@@ -376,7 +379,8 @@
     "interact_menu": "Компаньон",
     "system_menu": "Настройки",
     "quit": "Выйти из KuroCat",
-    "feed_treat": "🐟 Покормить лакомством"
+    "feed_treat": "🐟 Покормить лакомством",
+    "hide_from_capture": "Скрывать питомца на скриншотах и при демонстрации экрана"
   },
   "fishing": {
     "catch_drumstick_name": "Хрустящая ножка",

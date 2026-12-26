@@ -260,7 +260,10 @@
     "summary_startup_admin": "Auto admin",
     "summary_startup_auto": "Autoinício",
     "summary_startup_manual": "Manual",
-    "update_retry": "⚠ Tentar novamente"
+    "update_retry": "⚠ Tentar novamente",
+    "toggle_hide_from_capture": "Ocultar em capturas",
+    "toggle_hide_from_capture_title": "Oculta automaticamente o pet em capturas de tela e compartilhamento (não afeta o OBS nem a janela Live)",
+    "summary_capture_hide_on": "Sem captura"
   },
   "privacy": {
     "keys_hidden": "🔒 Senha · teclas ocultas",
@@ -376,7 +379,8 @@
     "interact_menu": "Companhia",
     "system_menu": "Preferências",
     "quit": "Sair do KuroCat",
-    "feed_treat": "🐟 Dar petisco de gato"
+    "feed_treat": "🐟 Dar petisco de gato",
+    "hide_from_capture": "Ocultar pet em capturas e compartilhamento de tela"
   },
   "fishing": {
     "catch_drumstick_name": "Coxa crocante",

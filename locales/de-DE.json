@@ -260,7 +260,10 @@
     "summary_startup_admin": "Admin-Start",
     "summary_startup_auto": "Autostart",
     "summary_startup_manual": "Manuell",
-    "update_retry": "⚠ Erneut"
+    "update_retry": "⚠ Erneut",
+    "toggle_hide_from_capture": "Bei Screenshots ausblenden",
+    "toggle_hide_from_capture_title": "Blendet das Desktop-Pet bei Screenshots und Bildschirmfreigabe automatisch aus (OBS-Overlay & Live-Fenster bleiben unberührt)",
+    "summary_capture_hide_on": "Kein Capture"
   },
   "privacy": {
     "keys_hidden": "🔒 Passwort · Tasten verborgen",
@@ -376,7 +379,8 @@
     "interact_menu": "Begleiter",
     "system_menu": "Einstellungen",
     "quit": "KuroCat beenden",
-    "feed_treat": "🐟 Katzen-Snack füttern"
+    "feed_treat": "🐟 Katzen-Snack füttern",
+    "hide_from_capture": "Pet bei Screenshots & Bildschirmfreigabe ausblenden"
   },
   "fishing": {
     "catch_drumstick_name": "Knusprige Keule",

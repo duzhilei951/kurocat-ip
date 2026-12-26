@@ -260,7 +260,10 @@
     "summary_startup_admin": "Auto admin",
     "summary_startup_auto": "Autoarranque",
     "summary_startup_manual": "Manual",
-    "update_retry": "⚠ Reintentar"
+    "update_retry": "⚠ Reintentar",
+    "toggle_hide_from_capture": "Ocultar en capturas",
+    "toggle_hide_from_capture_title": "Oculta automáticamente la mascota en capturas y pantalla compartida (no afecta a OBS ni a la ventana Live)",
+    "summary_capture_hide_on": "Sin captura"
   },
   "privacy": {
     "keys_hidden": "🔒 Contraseña · teclas ocultas",
@@ -376,7 +379,8 @@
     "interact_menu": "Compañía",
     "system_menu": "Preferencias",
     "quit": "Salir de KuroCat",
-    "feed_treat": "🐟 Dar snack para gato"
+    "feed_treat": "🐟 Dar snack para gato",
+    "hide_from_capture": "Ocultar mascota en capturas y pantalla compartida"
   },
   "fishing": {
     "catch_drumstick_name": "Muslo crujiente",
