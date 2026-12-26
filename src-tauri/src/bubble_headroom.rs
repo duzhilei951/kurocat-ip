@@ -854,7 +854,8 @@ pub(crate) fn collapse_on_main_thread(app: &AppHandle) {
 pub(crate) fn reclamp_after_drag(app: &AppHandle) {
     let cur = {
         let holder = app.state::<BubbleHeadroom>();
-        *holder.0.lock().unwrap()
+        let val = *holder.0.lock().unwrap();
+        val
     };
     if !cur.phys.is_active() && !cur.log.is_active() {
         return;
